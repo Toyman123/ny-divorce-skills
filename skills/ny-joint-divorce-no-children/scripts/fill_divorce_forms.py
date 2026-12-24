@@ -145,12 +145,41 @@ def address_lines(p, width, size=9):
     return casefile.mailing_lines(p['address'], size, width)
 
 
+def military(s, page, d):
+    """None if neither spouse serves, else the spouses named. `true` does not say which one, so warn."""
+    v = d['military']
+    if v is False or v == []:
+        return None
+    names = [v] if v in ('spouse1', 'spouse2') else v
+    if v is not True and not (isinstance(names, list) and set(names) <= {'spouse1', 'spouse2'}):
+        raise SystemExit('military must be false, true, or a list such as ["spouse2"]')
+    if v is True:
+        s.warn(page, 'military', 'the case file does not say which spouse is in the military, so the Spouse 1 / Spouse 2 '
+                                 'boxes were left empty. Use ["spouse1"], ["spouse2"] or both.')
+        names = []
+    s.warn(page, 'military', 'this paragraph also gives up rights under the Servicemembers (Soldiers\' and Sailors\') '
+                             'Civil Relief Act. The spouse who serves should read it, with an attorney, before signing.')
+    return names
+
+
+def barriers(s, page, d):
+    """Religious ceremony: 'taken' or 'waived'. The two are different sworn statements, so never assume one."""
+    v = d.get('barriers', '')
+    if v not in ('taken', 'waived'):
+        s.warn(page, 'barriers', 'a religious ceremony needs "taken" (steps taken to remove barriers to remarriage) or '
+                                 '"waived". Both boxes were left empty; the spouses must choose.')
+        return None
+    return v
+
+
 # --------------------------------------------------------------------------- JD-6
 def build_jd6(d):
     s = Sheet()
     s1, s2 = d['spouse1'], d['spouse2']
 
     s.text(1, 395, 87.6, d['county'], 11, width=98)
+    s.text(1, 426, 178.7, d['index_no'], 10, width=104)
+    s.text(1, 92, 560.7, d['date_summons_filed'], 10, width=145)
     s.text(1, 74, 198.4, full_name(s1), 11, width=231, rows=2)
     s.text(1, 74, 283.5, full_name(s2), 11, width=231, rows=2)
     for pg_row, sp in ((373.2, s1), (393.9, s2)):
@@ -158,13 +187,25 @@ def build_jd6(d):
 
     s.text(2, 213, 115.2, s1['address'], 9, width=304)
     s.text(2, 213, 156.6, s2['address'], 9, width=304)
-    s.mark(2, 91.1, {'two_years': 218.1, 'one_year_married_ny': 259.5,
-                     'one_year_breakdown_ny': 321.7, 'both_in_ny': 363.0}[d['residency']])
-    if not d['military']:
+    s.mark(2, 91.1, {'two_years': 218.1, 'one_year_married_ny': 259.5, 'one_year_lived_ny': 259.5,
+                     'one_year_resident': 259.5, 'one_year_breakdown_ny': 321.7, 'both_in_ny': 363.0}[d['residency']])
+    serving = military(s, 2, d)
+    if serving is None:
         s.mark(2, 91.1, 466.5)
+    else:
+        s.mark(2, 91.1, 507.9)
+        for sp, x in (('spouse1', 346.6), ('spouse2', 468.6)):
+            if sp in serving:
+                s.mark(2, x, 507.9)
     s.text(2, 225, 549.9, d['marriage_date'], 10, width=98)
     s.text(2, 341, 549.9, d['marriage_place'], 10, width=191)
     s.mark(2, 109.1, 601.1 if d['ceremony'] == 'civil' else 621.8)
+    if d['ceremony'] != 'civil':
+        choice = barriers(s, 2, d)
+        if choice == 'taken':
+            s.mark(2, 145.1, 663.2)
+        elif choice == 'waived':
+            s.mark(3, 145.1, 73.2)
 
     s.mark(3, 91.1, 232.5)
     for base, sp in ((274.5, s1), (353.7, s2)):
@@ -208,15 +249,23 @@ def build_jd5(d):
     s1, s2 = d['spouse1'], d['spouse2']
 
     s.text(1, 150, 89.6, d['county'], 11, width=199)
+    s.text(1, 427, 109.5, d['index_no'], 10, width=105)
     s.text(1, 90, 122, full_name(s1), 11, width=216, rows=2)
     s.text(1, 90, 184, full_name(s2), 11, width=216, rows=2)
     s.text(1, 145, 229.9, s1['residence_state'], 10, width=115)
     s.text(1, 145, 255.1, s1['residence_county'], 10, width=114)
     s.text(1, 145, 288.5, s2['residence_county'], 10, width=114)
 
-    s.mark(2, 126, {'two_years': 140.0, 'one_year_resident': 179.6,
-                    'one_year_breakdown_ny': 272.8, 'both_in_ny': 326.1}[d['residency']],
-           x1=137, bot=152.1)
+    res = d['residency']
+    top = {'two_years': 140.0, 'one_year_married_ny': 179.6, 'one_year_lived_ny': 179.6, 'one_year_resident': 179.6,
+           'one_year_breakdown_ny': 272.8, 'both_in_ny': 326.1}[res]
+    s.mark(2, 126, top, x1=137, bot=top + 12.1)
+    if res in ('one_year_married_ny', 'one_year_lived_ny'):
+        top = 213.2 if res == 'one_year_married_ny' else 233.1
+        s.mark(2, 171, top, x1=182, bot=top + 12.1)
+    elif res == 'one_year_resident':
+        s.warn(2, 'residency', 'the form also asks whether you were married in New York or lived here while married. '
+                               'Both boxes were left empty; use one_year_married_ny or one_year_lived_ny.')
     s.text(2, 180, 379.6, full_name(s1), 10, width=340)
     s.text(2, 152, 399.2, s1['address'], 10, width=385)
     s.mark(2, 122 if s1['on_public_assistance'] else 159, 450.3, x1=129 if s1['on_public_assistance'] else 166,
@@ -225,12 +274,23 @@ def build_jd5(d):
     s.text(2, 152, 510.7, s2['address'], 10, width=384)
     s.mark(2, 121 if s2['on_public_assistance'] else 158, 561.9, x1=128 if s2['on_public_assistance'] else 166,
            bot=574.2, size=8)
-    if not d['military']:
+    serving = military(s, 2, d)
+    if serving is None:
         s.mark(2, 90, 636.4, x1=101, bot=648.5)
+    else:
+        s.mark(2, 90, 656.2, x1=101, bot=668.3)
+        for sp, x in (('spouse1', 300.3), ('spouse2', 415.7)):
+            if sp in serving:
+                s.mark(2, x, 655.9, x1=x + 7, bot=668.2, size=8)
 
     s.text(3, 224, 126.0, d['marriage_date'], 10, width=112)
     s.text(3, 352, 126.0, d['marriage_place'], 10, width=184)
-    s.mark(3, 126, 171.4 if d['ceremony'] == 'civil' else 191.2, x1=137, bot=183.5)
+    top = 171.4 if d['ceremony'] == 'civil' else 191.2
+    s.mark(3, 126, top, x1=137, bot=top + 12.1)
+    if d['ceremony'] != 'civil':
+        top = {'taken': 238.6, 'waived': 286.1}.get(barriers(s, 3, d))
+        if top:
+            s.mark(3, 162, top, x1=173, bot=top + 12.1)
     s.text(3, 290, 609.9, s1['health_plan'], 10, width=212)
     s.text(3, 162, 629.8, s1['health_plan_address'], 10, width=340)
     s.text(3, 270, 649.6, s1['health_plan_id'], 10, width=232)
@@ -300,22 +360,19 @@ def build_noi(d):
     s.img_text(1, [1200, 1225, 1700, 1255], d['date_summons_served'], 10)
     joined = {'waiver': [1000, 1298, 1018, 1319], 'default': [1180, 1298, 1198, 1319]}
     s.img_mark(1, joined[d['issue_joined']], 6.5)
-    # line 12 - plaintiff side
-    s.img_mark(1, [615, 1529, 634, 1551] if s1['represented'] else [356, 1529, 374, 1551], 6.5)
-    who1 = casefile.tag(s1['attorney_name'] + ', ESQ.', s1['attorney_name']) if s1['represented'] else full_name(s1)
-    s.img_text(1, [700, 1562, 1500, 1590], who1, 10)
-    s.img_text(1, [358, 1594, 1200, 1620], s1['attorney_address_line1'] if s1['represented'] else '', 10)
-    s.img_text(1, [358, 1622, 1200, 1648], s1['attorney_address_line2'] if s1['represented'] else '', 10)
-    s.img_text(1, [538, 1662, 1000, 1690], s1['attorney_phone'] if s1['represented'] else s1['phone'], 10)
-    s.img_text(1, [538, 1690, 1000, 1718], s1.get('attorney_fax', ''), 10)
-    # line 13 - defendant side
-    s.img_mark(1, [615, 1790, 634, 1812] if s2['represented'] else [356, 1790, 374, 1812], 6.5)
-    who2 = casefile.tag(s2['attorney_name'] + ', ESQ.', s2['attorney_name']) if s2['represented'] else full_name(s2)
-    s.img_text(1, [700, 1822, 1500, 1850], who2, 10)
-    addr = s2['address'].split(', ', 1)
-    s.img_text(1, [358, 1853, 1200, 1879], addr[0], 10)
-    s.img_text(1, [358, 1881, 1200, 1907], addr[1] if len(addr) > 1 else '', 10)
-    s.img_text(1, [538, 1922, 1000, 1950], s2['attorney_phone'] if s2['represented'] else s2['phone'], 10)
+    for sp, dy in ((s1, 0), (s2, 261)):        # line 12 - plaintiff side, line 13 - defendant side
+        s.img_mark(1, [615, 1529 + dy, 634, 1551 + dy] if sp['represented'] else [356, 1529 + dy, 374, 1551 + dy], 6.5)
+        if sp['represented']:
+            who, phone = casefile.tag(sp['attorney_name'] + ', ESQ.', sp['attorney_name']), sp['attorney_phone']
+            line1, line2 = sp['attorney_address_line1'], sp['attorney_address_line2']
+        else:
+            who, phone = full_name(sp), sp['phone']
+            line1, line2 = (sp['address'].split(', ', 1) + [''])[:2]
+        s.img_text(1, [700, 1562 + dy, 1500, 1590 + dy], who, 10)
+        s.img_text(1, [358, (1594 if dy == 0 else 1592) + dy, 1200, (1620 if dy == 0 else 1618) + dy], line1, 10)
+        s.img_text(1, [358, (1622 if dy == 0 else 1620) + dy, 1200, (1648 if dy == 0 else 1646) + dy], line2, 10)
+        s.img_text(1, [538, 1662 + dy, 1000, 1690 + dy], phone, 10)
+        s.img_text(1, [538, 1690 + dy, 1000, 1718 + dy], sp.get('attorney_fax', '') if sp['represented'] else '', 10)
     return s
 
 
@@ -401,6 +458,9 @@ def build_jd2(d):
         if sp['residence_county'].strip().upper() == d['county'].strip().upper():
             s.mark(1, 90, top, x1=101, bot=top + 12)
             s.text(1, 279, top, sp['address'], 9, width=257)
+    if d.get('venue_other_reason'):
+        s.mark(1, 90, 611.7, x1=101, bot=623.7)
+        s.text(1, 188, 611.7, d['venue_other_reason'], 9, width=344)
 
     for key in d.get('ancillary_relief', []):
         top = JD2_RELIEF[key]

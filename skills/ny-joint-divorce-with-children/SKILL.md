@@ -119,6 +119,10 @@ to complete by hand if they choose.
    `--forms all` does the entire packet. Deliver forms as separate PDFs -
    clerks usually want them filed individually.
 
+   The filler prints a `WARNING` with the form, page and field for every answer
+   it could not place or would have had to guess. Pass each one on to the user;
+   don't pick for them.
+
 5. **Verify visually. Always.** Render each filled page and look at it:
    ```python
    import pypdfium2 as pdfium

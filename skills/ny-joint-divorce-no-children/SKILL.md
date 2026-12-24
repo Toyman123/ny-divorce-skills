@@ -98,6 +98,9 @@ are yours to pick; legal content is not.
    Other keys: `rji`, `notify`, `entry`, `aff_judgment`, `aff_mail`,
    `aff_personal`. `--forms all` does the entire packet.
 
+   The script prints a `WARNING` with the form, page and field for every answer it
+   could not place or would have had to guess. Pass each one on; don't pick for them.
+
    Each form comes out as its own PDF. Deliver them separately unless the user asks
    for a combined file - clerks usually want them filed individually.
 

@@ -49,6 +49,8 @@ PAGES = {'jd2': (3, 5), 'jd3': (5, 22), 'jd4': (22, 40), 'noi': (40, 41), 'rji':
          'rji_addendum': (42, 43), 'doh': (43, 44), 'notify': (44, 45), 'ucs111': (45, 46),
          'entry': (47, 48), 'aff_judgment': (48, 49), 'aff_mail': (49, 50), 'aff_personal': (50, 51)}
 DEFAULT_FORMS = 'jd2,jd3,jd4,noi,rji,rji_addendum,doh,ucs111'
+NO_BARRIERS = ('a religious ceremony needs "taken" (steps taken to remove barriers to remarriage) or "waived". '
+               'Both boxes were left empty; the spouses must choose.')
 FREQ = {'week': 0, 'two_weeks': 1, 'month': 2, 'other': 3}
 
 
@@ -367,7 +369,10 @@ def build_jd3(d, r):
         s.q(3, 126.0, 138.2)
     else:
         s.q(3, 126.0, 158.0)
-        s.q(3, 162.0, 205.4 if d.get('barriers') == 'taken' else 252.8)
+        if d.get('barriers') in ('taken', 'waived'):
+            s.q(3, 162.0, 205.4 if d['barriers'] == 'taken' else 252.8)
+        else:
+            s.warn(3, 'barriers', NO_BARRIERS)
     for pg, sp, ys in ((3, s1, (587.4, 607.2, 626.9, 646.7)), (4, s2, (84.0, 103.8, 123.5, 143.2))):
         for x, y, k in zip((290, 162, 269, 216), ys, ('health_plan', 'health_plan_address',
                                                        'health_plan_id', 'health_plan_admin')):
@@ -705,7 +710,10 @@ def build_jd4(d, r):
 
     # p3 barriers, health plans
     if d['ceremony'] != 'civil':
-        s.mark(3, 145.1, 73.2 if d.get('barriers') == 'taken' else 135.3)
+        if d.get('barriers') in ('taken', 'waived'):
+            s.mark(3, 145.1, 73.2 if d['barriers'] == 'taken' else 135.3)
+        else:
+            s.warn(3, 'barriers', NO_BARRIERS)
     if health_plans_none(d):
         s.mark(3, 91.1, 259.2)
     else:
