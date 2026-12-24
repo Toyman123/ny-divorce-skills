@@ -60,6 +60,9 @@ JD-6 (¶4), and the DOH-2168 (boxes 1C, 6C) all ask for them. Leave every SSN fi
 blank and tell the user to write them in by hand. If the user pastes an SSN, don't
 put it in the case file or the PDF.
 
+**DOH-2168 race boxes (15/19) are never filled.** Leave them for the parties to
+complete by hand if they choose.
+
 **Never fill signature lines.** JD-5 pages 8 and 9, JD-6 last page, DOH-2168 box 26
 signature. The *printed* preparer name on DOH-2168 box 26 is fine; the signature
 itself is not.

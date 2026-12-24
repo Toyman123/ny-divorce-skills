@@ -418,8 +418,8 @@ def build_doh(d):
     s.img_text(1, [882, 1040, 1246, 1076], d['children_born'], 10)
     s.img_text(1, [1262, 1040, 1670, 1076], d['children_under_18'], 10)
 
+    # boxes 15/19 (race) are never filled
     for sp, dy in ((d['spouse1'], 0), (d['spouse2'], 162)):
-        s.img_text(1, [218, 1512 + dy, 412, 1540 + dy], sp['race'], 9)
         s.img_text(1, [424, 1512 + dy, 634, 1540 + dy], sp['marriage_number'], 9)
         if sp['prior_ended_death'] == 'NONE':
             s.img_mark(1, [722, 1562 + dy + (5 if dy else 0), 743, 1581 + dy + (5 if dy else 0)])

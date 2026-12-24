@@ -52,3 +52,12 @@ def test_jd5_page_9_name_sits_on_its_blanks(tmp_path):
     rows = [r for r in runs(out, 'JD-5', 9) if r[0] == 'JOHN Q DOE']
     assert len(rows) == 2 and 218 <= rows[0][1] <= 464 and 382 <= rows[1][1] <= 536
     assert all(0 < rule - r[2] < 4 for rule, r in zip((119.9, 373.6), rows))
+
+
+@pytest.mark.parametrize('kind', ['no', 'with'])
+def test_race_is_never_printed(tmp_path, kind):
+    d = example(kind)
+    d['spouse1']['race'] = d['spouse2']['race'] = 'EXAMPLE RACE'          # an older case file may still have it
+    p, out = fill(kind, d, tmp_path, '--forms', 'doh')
+    assert p.returncode == 0, p.stderr
+    assert not [r for r in runs(out, 'DOH-2168', 1) if 'EXAMPLE RACE' in r[0]]

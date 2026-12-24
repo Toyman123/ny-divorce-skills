@@ -44,8 +44,8 @@ Any value left as `""` is skipped - nothing is drawn. Booleans are real JSON boo
 `attorney_name`, `attorney_address_line1`, `attorney_address_line2`,
 `attorney_address_short`, `attorney_phone`, `attorney_fax`,
 `health_plan`, `health_plan_address`, `health_plan_id`, `health_plan_admin`,
-`former_last_name`, `race`, `marriage_number`,
+`former_last_name`, `marriage_number`,
 `prior_ended_death`, `prior_ended_divorce` (`NONE` checks the NONE box),
 `education_box` (13-17; a bachelor's is 16).
 
-There is deliberately no SSN key.
+There is deliberately no SSN key and no race key: DOH-2168 boxes 15/19 are never filled.
