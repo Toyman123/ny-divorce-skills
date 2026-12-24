@@ -53,7 +53,7 @@ To use one of these folders as a Claude skill, copy it into `~/.claude/skills/`.
 python -m pytest tests/
 ```
 
-The tests check hand-worked CSSA cases and run the with-children filler end to end on both example cases. They check structure and guard rails, not placement: filled forms should always be rendered and looked at, because a change to the official PDF can move text out of place.
+The tests check hand-worked CSSA cases and run both fillers end to end on the example cases. They check structure and guard rails, not placement: filled forms should always be rendered and looked at, because a change to the official PDF can move text out of place.
 
 ## Important Legal Notice
 

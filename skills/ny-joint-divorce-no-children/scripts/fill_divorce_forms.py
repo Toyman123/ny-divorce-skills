@@ -68,6 +68,7 @@ class Sheet:
         for it in self.items:
             by_page.setdefault(it[0], []).append(it)
         for i, page in enumerate(reader_pages, start=1):
+            page = writer.add_page(page)     # attach first: pypdf 7 refuses to merge into a reader's page
             if i in by_page:
                 w, h = float(page.mediabox.width), float(page.mediabox.height)
                 buf = BytesIO()
@@ -83,7 +84,6 @@ class Sheet:
                 c.save()
                 buf.seek(0)
                 page.merge_page(PdfReader(buf).pages[0])
-            writer.add_page(page)
         with open(out_path, 'wb') as fh:
             writer.write(fh)
 
