@@ -211,9 +211,30 @@ def percent(v):
     if v in (None, ''):
         return 0.0
     try:
-        return float(str(v).strip().removesuffix('%'))
+        n = float(str(v).strip().removesuffix('%'))
     except ValueError:
-        raise SystemExit(f'"{v}" is not a percentage - enter a number such as 57 or 57%') from None
+        n = -1.0
+    if not 0 <= n <= 100:       # also catches nan
+        raise SystemExit(f'"{v}" is not a percentage from 0 to 100 - enter a number such as 57 or 57%')
+    return n
+
+
+def has_share(item):
+    """Does this child care or education entry give the parent something to pay?
+
+    Wording such as "AS AGREED" counts, and so does an entry not filled in yet.
+    Only an entry that says 0 does not.
+    """
+    if not isinstance(item, dict):
+        return bool(item)
+    typed = [s for s in (str(v).strip() for v in (item.get('pct'), item.get('amount')) if v is not None) if s]
+    for s in typed:
+        try:
+            if float(s.replace('$', '').replace(',', '').removesuffix('%')) != 0:
+                return True
+        except ValueError:
+            return True
+    return not typed
 
 
 def pct(v):
@@ -221,12 +242,12 @@ def pct(v):
 
 
 def check_percentages(d):
-    """Stop on a percentage that is not a number before any form is written."""
+    """Stop on a percentage that is not 0 to 100 before any form is written."""
     cs = d['child_support']
     h = cs.get('health') or {}
     shares = [*(cs.get('child_care') or {}).values(),
               *(item for items in (cs.get('education') or {}).values() for item in items or [])]
-    for v in [s.get('pct') for s in shares if s] + [
+    for v in [s.get('pct') for s in shares if isinstance(s, dict)] + [
             src.get(k) for src, keys in ((h, ('spouse1_pct', 'spouse2_pct')),
                                          (h.get('unreimbursed') or {}, ('spouse1_pct', 'spouse2_pct')),
                                          (d.get('property_allocation') or {}, ('plaintiff_pct', 'defendant_pct')))
@@ -1288,21 +1309,23 @@ def build_passthrough(d, r=None):
 WORKSHEET = "Form UD-8(3), the court's child support worksheet (not in this packet),"
 
 
-def attorney_notices(d, r, wanted, today=None):
+def attorney_notices(d, r, wanted, today=None, out=None):
     """Points an attorney must look at before filing. Prints nothing on the forms.
 
     Each notice names the form, page and figures, and never a party or child:
     the text ends up in chat logs. r is None when no support was computed. The
-    income notice fits most real cases, so it is short and always last.
+    income notice fits most real cases, so it is short and always last. Notices
+    are added to `out` as they are found, so a failure part way keeps the rest.
     """
+    out = [] if out is None else out
     jd3, jd4, ucs = (k in wanted for k in ('jd3', 'jd4', 'ucs111'))
     if not r or not (jd3 or jd4 or ucs):
-        return []
+        return out
     usd = lambda v: '$' + cssa.money(v)
     per = 'every ' + {'week': 'week', 'two_weeks': 'two weeks', 'month': 'month'}[r['frequency']]
     each, year = usd(r['presumptive_per_payment']) + ' ' + per, usd(r['presumptive_annual']) + ' a year'
     capped, over, low, deviate = r['ncp_capped'], r['ncp_over_cap'], r['low_income'], r['deviate']
-    out = cssa.stale_figures(d, today)
+    out += cssa.stale_figures(d, today)
 
     if low and jd4 and capped != r['presumptive_annual']:
         out.append(
@@ -1312,8 +1335,8 @@ def attorney_notices(d, r, wanted, today=None):
             '240(1-b)(d). The two lines contradict each other as printed. An attorney must decide how to correct page 7 '
             'before filing.')
     if low:
-        out.append(_add_on_notice(d['child_support'], r, jd3, jd4, ucs))
         basis = _low_income_basis_notice(r, usd, jd3, jd4, ucs)
+        out.append(_add_on_notice(d['child_support'], r, usd, jd3, jd4, ucs, basis))
         if basis:
             out.append(basis)
     if over and low and jd4:
@@ -1340,6 +1363,12 @@ def attorney_notices(d, r, wanted, today=None):
         out += _deviation_notices(d['child_support'], r, usd, per, jd3, jd4, ucs)
     if jd4 or ucs:
         out += _income_notice(r, usd, jd4, ucs)
+    explained = False           # say what UD-8(3) is the first time only
+    for i, text in enumerate(out):
+        head, found, rest = text.partition(WORKSHEET)
+        if found:
+            out[i] = head + ('Form UD-8(3)' if explained else WORKSHEET) + rest.replace(WORKSHEET, 'Form UD-8(3)')
+            explained = True
     return out
 
 
@@ -1363,7 +1392,7 @@ def _low_income_basis_notice(r, usd, jd3, jd4, ucs):
     if jd3:
         where.append('JD-3 page 10')
     if jd4:
-        where.append('JD-4 page 7 and the amount the page 8 deviation is measured against' if r['deviate']
+        where.append('JD-4 page 7 and the presumptive amount the deviation on page 8 is compared with' if r['deviate']
                      else 'JD-4 pages 7, 8 and 13')
     if ucs and not r['deviate']:
         where.append('UCS-111 item H')
@@ -1378,19 +1407,15 @@ def _low_income_basis_notice(r, usd, jd3, jd4, ucs):
             f"Affected: {'; '.join(where)}.")
 
 
-def _add_on_notice(cs, r, jd3, jd4, ucs):
+def _add_on_notice(cs, r, usd, jd3, jd4, ucs, basis):
     payor, h = r['non_custodial'], cs.get('health') or {}
-
-    def share(item):        # a ticked entry with nothing typed counts; one that says 0 does not
-        typed = [v for v in (item.get('pct'), item.get('amount')) if v not in (None, '')]
-        return not typed or any(cssa._num(str(v).replace('%', '')) for v in typed)
 
     care = (cs.get('child_care') or {}).get(payor)
     # JD-3 puts Spouse 2's third education item on page 12, everything else on page 11
     edu = sorted({'12' if payor == 'spouse2' and i == 2 else '11'
-                  for i, item in enumerate((cs.get('education') or {}).get(payor) or []) if share(item)})
+                  for i, item in enumerate((cs.get('education') or {}).get(payor) or []) if has_share(item)})
     filled = [(label, p3, p4) for label, has, p3, p4 in (
-        ('child care', care and share(care), ['11'], '14'),
+        ('child care', care and has_share(care), ['11'], '14'),
         ('education', edu, edu, '14'),
         ('health insurance premium', percent(h.get(payor + '_pct')), ['12'], '15'),
         ('uninsured health care', percent((h.get('unreimbursed') or {}).get(payor + '_pct')), ['12'], '15')) if has]
@@ -1405,6 +1430,12 @@ def _add_on_notice(cs, r, jd3, jd4, ucs):
     listed = ('The forms give the paying spouse a share of: '
               + '; '.join(f'{label} ({where(p3, p4)})' for label, p3, p4 in filled) + '.') if filled else \
         'The forms do not give the paying spouse a share above zero.'
+    tier, amount = _form_only_low_income(r)
+    if tier != r['low_income'] and not basis:       # the forms being written show nothing else the two tests change
+        rule += (' That depends on this calculator counting income over $193,000 in its low-income test. On the '
+                 f'worksheet\'s own test, which counts only the share up to $193,000, '
+                 + (f'the low-income amount would be {usd(amount)} a year and add-on expenses would be up to the court.'
+                    if tier else 'the low-income rule would not apply.'))
     return f'Add-on expenses, low-income rule. {rule} {listed} An attorney should review add-on expenses before filing.'
 
 
@@ -1436,8 +1467,10 @@ def _income_notice(r, usd, jd4, ucs):
         return []
     lines = ' and '.join((['JD-4 page 7'] if jd4 else []) + (['UCS-111 item G'] if ucs else []))
     prints, describes = ('print', 'both forms describe') if jd4 and ucs else ('prints', 'the form describes')
+    one, two = (('Spouse 1/Plaintiff', 'Spouse 2/Defendant') if jd4 and ucs else
+                ('Spouse 1', 'Spouse 2') if jd4 else ('the Plaintiff', 'the Defendant'))
     return [f"Income lines. {lines} {prints} income after the JD-3 page 4 deductions ({usd(r['adjusted']['spouse1'])} "
-            f"for Spouse 1, {usd(r['adjusted']['spouse2'])} for Spouse 2), though {describes} gross income adjusted for "
+            f"for {one}, {usd(r['adjusted']['spouse2'])} for {two}), though {describes} gross income adjusted for "
             f"maintenance ({usd(gross['spouse1'])} and {usd(gross['spouse2'])}). DRL 240(1-b)(b)(5)(vii) takes those "
             'deductions off before support is worked out; an attorney should confirm which figures belong there.']
 
@@ -1500,9 +1533,19 @@ def main():
     if minors and not uniform([c['legal_custody'] for c in minors]):
         print('NOTE: children have different legal-custody arrangements - JD-4 para 3 write-in lines '
               'must be completed by hand.')
-    for text in attorney_notices(d, r, wanted):
+    found, failed = [], None
+    try:
+        attorney_notices(d, r, wanted, out=found)
+    except Exception as e:      # the forms are already written; never let the notices go missing quietly
+        failed = (f'THE ATTORNEY NOTICES ARE INCOMPLETE. Checking this case failed ({type(e).__name__}), so problems on '
+                  'these forms may not be listed here. Do not rely on them until this is fixed and the filler is run '
+                  'again.')
+        found.append(failed)
+    for text in found:
         print()
         print(textwrap.fill('NOTE FOR ATTORNEY: ' + text, 100, break_on_hyphens=False))
+    if failed:
+        raise SystemExit(failed)
 
 
 if __name__ == '__main__':

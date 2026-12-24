@@ -99,6 +99,7 @@ def test_examples_hold_no_ssn():
 # ------------------------------------------------------------------ attorney notices
 sys.path.insert(0, os.path.join(SKILL, 'scripts'))
 import cssa  # noqa: E402
+import fill_divorce_forms as filler  # noqa: E402
 from fill_divorce_forms import DEFAULT_FORMS, attorney_notices  # noqa: E402
 
 IN_2026 = dt.date(2026, 6, 1)
@@ -173,7 +174,7 @@ def test_low_income_basis_notice_only_when_the_result_changes():
 def test_low_income_basis_notice_leaves_out_lines_that_print_the_agreed_amount():
     dev = {'deviate': True, 'agreed_amount': 100, 'deviation_reason': 'a', 'court_deviation_reason': 'b'}
     assert basis_notice(25500, 400000, 1, **dev).endswith(
-        'Affected: JD-3 page 10; JD-4 page 7 and the amount the page 8 deviation is measured against.')
+        'JD-4 page 7 and the presumptive amount the deviation on page 8 is compared with.')
     assert basis_notice(25500, 400000, 1, forms='ucs111', **dev) is None
 
 
@@ -201,6 +202,56 @@ def test_missing_court_reason_notice():
     assert 'JD-4 page 8' in text and '$1,500.00 every month' in text and '$1,979.17' in text
 
 
+@pytest.mark.parametrize('entry', [
+    {'pct': '', 'amount': 'AS AGREED'}, {'pct': 0, 'amount': 'varies'}, {'pct': '0%', 'amount': 'UP TO 500'},
+    {'amount': '$1,200'}, {'pct': '43%'}, {'pct': '', 'amount': ''}])
+def test_add_on_notice_counts_wording_and_unfinished_entries(entry):
+    text = notices(24000, 30000, 2, child_care={'spouse2': entry}, health={},
+                   education={'spouse2': [{'for': 'CAMP', **entry}]})[1]
+    assert 'child care (' in text and 'education (' in text
+
+
+def test_wording_amount_still_prints_every_notice(tmp_path):
+    d = load('case-template.json')
+    d['income'] = {'spouse1': {'A': 30000}, 'spouse2': {'A': 24000}}
+    d['child_support']['child_care']['spouse2'] = {'pct': '', 'amount': 'AS AGREED', 'frequency': 'month'}
+    case = tmp_path / 'c.json'
+    case.write_text(json.dumps(d))
+    p = run(str(case), tmp_path / 'out')
+    assert p.returncode == 0, p.stderr
+    assert p.stdout.count('NOTE FOR ATTORNEY') == 2
+
+
+def test_a_failure_in_the_notices_is_loud(tmp_path, monkeypatch, capsys):
+    def broken(*args):
+        raise KeyError('x')
+    monkeypatch.setattr(filler, '_income_notice', broken)
+    d = load('case-template.json')
+    d['income'] = {'spouse1': {'A': 30000}, 'spouse2': {'A': 24000}}
+    case = tmp_path / 'c.json'
+    case.write_text(json.dumps(d))
+    monkeypatch.setattr(sys, 'argv', ['x', '--case', str(case), '--out', str(tmp_path / 'out')])
+    with pytest.raises(SystemExit) as stop:
+        filler.main()
+    assert 'NOTICES ARE INCOMPLETE' in str(stop.value)          # a message, so the exit code is 1
+    printed = ' '.join(capsys.readouterr().out.split())
+    assert 'JD-4 page 7, low-income rule' in printed            # what was found is kept
+    assert 'NOTE FOR ATTORNEY: THE ATTORNEY NOTICES ARE INCOMPLETE' in printed
+
+
+def test_add_on_notice_says_when_the_low_income_tier_is_disputed():
+    dev = {'over_cap': 'apply', 'deviate': True, 'agreed_amount': 100, 'deviation_reason': 'a',
+           'court_deviation_reason': 'b', 'forms': 'ucs111'}
+    assert "On the worksheet's own test" in notices(25500, 400000, 1, **dev)[0]
+    assert 'would be $600.00 a year' in notices(18000, 400000, 1, **dev)[0]
+    assert 'own test' not in notices(24000, 300000, 3, **dev)[0]
+
+
+def test_worksheet_is_explained_once():
+    text = ' '.join(notices(25500, 400000, 1, over_cap='apply'))
+    assert text.count("the court's child support worksheet") == 1 and text.count('UD-8(3)') == 2
+
+
 def test_deviation_equal_to_the_presumptive_amount_is_pointed_out():
     dev = {'deviate': True, 'agreed_amount': 1979.17, 'deviation_reason': 'a'}
     text, = notices(95000, 60000, 2, court_deviation_reason='b', **dev)
@@ -213,7 +264,7 @@ def test_income_notice_covers_both_forms_is_short_and_last():
     rows = {'C': 5890, 'D': 1377.5}
     text, = notices(95000, 60000, 2, rows=rows)
     assert text.startswith('Income lines. JD-4 page 7 and UCS-111 item G print income after')
-    assert '($60,000.00 and $95,000.00)' in text and '$87,732.50 for Spouse 2' in text
+    assert '($60,000.00 and $95,000.00)' in text and '$87,732.50 for Spouse 2/Defendant' in text
     assert 'DRL 240(1-b)(b)(5)(vii)' in text
     assert 'JD-4 page 7 prints' in notices(95000, 60000, 2, rows=rows, forms='jd4')[0]
     assert 'UCS-111 item G prints' in notices(95000, 60000, 2, rows=rows, forms='ucs111')[0]
@@ -241,11 +292,12 @@ def test_percent_signs_print_like_plain_numbers_and_bad_ones_write_nothing(tmp_p
         texts.append([[page.extract_text() for page in PdfReader(tmp_path / f'out{len(texts)}' / name).pages]
                       for name in list(PAGES)[:8]])
     assert texts[0] == texts[1]
-    d['child_support']['child_care']['spouse2']['pct'] = 'half'
-    case.write_text(json.dumps(d))
-    p = run(str(case), tmp_path / 'bad')
-    assert p.returncode != 0 and '"half" is not a percentage' in p.stderr and 'Traceback' not in p.stderr
-    assert not (tmp_path / 'bad').exists()
+    for bad in ('half', 'nan', 'inf', 101, '-5'):
+        d['child_support']['child_care']['spouse2']['pct'] = bad
+        case.write_text(json.dumps(d))
+        p = run(str(case), tmp_path / 'bad')
+        assert p.returncode != 0 and f'"{bad}" is not a percentage from 0 to 100' in p.stderr
+        assert 'Traceback' not in p.stderr and not (tmp_path / 'bad').exists()
 
 
 def test_expired_figures_notice():

@@ -84,7 +84,8 @@ settle it before filing. Don't summarize them away, choose an answer, or change
 a figure to make the note go away. The "Income lines" note comes up on most cases
 with payroll taxes and is always last; keep it after the others. If a note says
 the figures are out of date, the constants to update are at the top of
-`scripts/cssa.py`.
+`scripts/cssa.py`. If the run ends with "THE ATTORNEY NOTICES ARE INCOMPLETE",
+tell the user so, and don't deliver the forms until the cause is fixed.
 
 **DOH-2168 race boxes (15/19) are never filled.** Leave them for the parties
 to complete by hand if they choose.

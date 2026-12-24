@@ -84,4 +84,6 @@ def test_figures_expire_by_filing_date_or_run_date():
     assert len(stale_figures({'as_of': '06/01/2026'}, dt.date(2027, 3, 1))) == 1
     assert len(stale_figures({'date_summons_filed': '03/01/2027'}, dt.date(2026, 6, 1))) == 1
     assert stale_figures({'as_of': '06/01/2026', 'date_summons_filed': '03/01/2027'}, dt.date(2026, 6, 1)) == []
-    assert stale_figures({'date_summons_filed': 'pending'}, dt.date(2026, 6, 1)) == []
+    for unread in ({'date_summons_filed': '03/01/27'}, {'as_of': 'pending'}):
+        note, = stale_figures(unread, dt.date(2026, 6, 1))
+        assert 'could not be read' in note and '06/01/2026' in note and '2027' not in note

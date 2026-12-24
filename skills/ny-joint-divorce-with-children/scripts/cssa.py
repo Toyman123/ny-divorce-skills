@@ -142,13 +142,13 @@ def stale_figures(case, today=None):
     The filing date is as_of, or date_summons_filed when as_of is missing.
     """
     on = today or dt.date.today()
-    filed = case.get('as_of') or case.get('date_summons_filed')
+    filed, out = case.get('as_of') or case.get('date_summons_filed'), []
     if filed:
         try:
             on = max(on, dt.datetime.strptime(str(filed).strip(), '%m/%d/%Y').date())
-        except ValueError:      # not a full date yet; go by today
-            pass
-    out = []
+        except ValueError:      # do not guess, e.g. the century in 03/01/27
+            out.append(f'The filing date in the case file, "{filed}", could not be read as MM/DD/YYYY. The check for '
+                       f"out-of-date child support figures used {on:%m/%d/%Y}, today's date, instead.")
     if on >= SSR_UNTIL:
         out.append(f'The poverty level (${POVERTY:,}) and self-support reserve (${SSR:,}) used here are the 2026 '
                    f'figures. New York revises them every March 1, and this case is dated or being run on '
