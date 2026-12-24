@@ -76,6 +76,13 @@ want a different amount, that is a *deviation* (`child_support.deviate` +
 reason), not an edit to the calculation. `--no-cssa` leaves all computed
 fields blank.
 
+**Pass on every `NOTE FOR ATTORNEY`.** The filler prints these after the list
+of files when a form's wording conflicts with the figures on it, a required
+reason is missing, or the 2026 figures have expired. Give each one to the user
+in full, with its form, page and dollar amounts, and say an attorney has to
+settle it before filing. Don't summarize them away, choose an answer, or change
+a figure to make the note go away.
+
 **DOH-2168 race boxes (15/19) are never filled.** Leave them for the parties
 to complete by hand if they choose.
 
@@ -121,7 +128,8 @@ to complete by hand if they choose.
    (`.rotate(90, expand=True)` after rendering). Fix and re-render before
    delivering.
 
-6. **Report what's still blank.** End with an explicit list: SSNs, index
+6. **Report the notes and what's still blank.** Repeat every
+   `NOTE FOR ATTORNEY` and `NOTE` the filler printed. Then end with an explicit list: SSNs, index
    number if not yet assigned, dates the court supplies (Note of Issue clerk
    box, JD-4 courthouse/date/judge, DOH-2168 decree section 14A-14F, Notice
    of Entry stamped date), signatures and notarization, and anything the user
@@ -132,7 +140,10 @@ to complete by hand if they choose.
 - **The CSSA worksheet appears twice at different depths.** JD-3 p.10 carries
   the headline numbers; JD-4 ¶18 carries the full derivation (adjusted
   incomes, pro-rata shares, capped obligation, over-cap election). Both are
-  fed from the same `cssa.compute()` result so they cannot disagree.
+  fed from the same `cssa.compute()` result, but the lines can still conflict:
+  JD-4 p.7 calls the pre-adjustment pro rata share "the presumptive amount"
+  even when the low-income rules or over-cap income make the next line
+  different. The filler prints a `NOTE FOR ATTORNEY` when that happens.
 - **The JD-3 income table rows G and H are derived** (G = B+C+D+E+F,
   H = A−G). The filler computes them; never take them from the user, or the
   table can contradict the CSSA figures.
