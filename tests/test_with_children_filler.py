@@ -127,38 +127,72 @@ def test_ordinary_cases_have_no_attorney_notice(payor, other_parent, kids, cs):
 def test_low_income_notice_names_both_jd4_figures():
     page7, add_ons = notices(24000, 10000, 3)
     assert 'JD-4 page 7' in page7 and '$6,960.00 a year' in page7
-    assert '$204.50 every month ($2,454.00 a year)' in page7
+    assert '$204.50 every month, worked out from the $2,454.00 a year' in page7
     assert 'court has discretion' in add_ons
     assert 'child care (JD-3 page 11, JD-4 page 14, UCS-111 item I)' in add_ons
 
 
 def test_poverty_notice_quotes_the_worksheet_on_add_ons():
     page7, add_ons = notices(16000, 30000, 1, child_care={}, health={})
-    assert '$2,720.00' in page7 and '$25.00 every month ($300.00 a year)' in page7
-    assert '"Add on Expenses will not apply"' in add_ons and 'No add-on share is filled in' in add_ons
+    assert '$2,720.00' in page7 and '$25.00 every month, worked out from the $300.00 a year' in page7
+    assert '"Add on Expenses will not apply"' in add_ons and 'do not give the paying spouse a share above zero' in add_ons
 
 
 def test_over_cap_apply_notice():
     text, = notices(200000, 100000, 2, over_cap='apply')
-    for figure in ('$32,166.67', '$4,166.67 every month ($50,000.00 a year)', '$17,833.33'):
+    for figure in ('$32,166.67', '$4,166.67 every month, worked out from $50,000.00 a year', '$17,833.33'):
         assert figure in text
     assert 'JD-4 page 7' in text and 'JD-3 page 10' in text
 
 
+def basis_notice(*args, **kw):
+    found = [n for n in notices(*args, over_cap='apply', **kw) if n.startswith('Low-income test')]
+    assert len(found) <= 1
+    return found[0] if found else None
+
+
 def test_over_cap_and_low_income_together():
     found = notices(24000, 300000, 3, over_cap='apply')
-    assert len(found) == 3 and not any('Low-income test' in n for n in found)
-    assert '$2,814.07' in found[2] and 'is the low-income result' in found[2]
+    assert len(found) == 3 and '$2,814.07' in found[2] and 'is the low-income result' in found[2]
+    # both tests give $2,454, so JD-3's "up to the cap" wording and the test itself are not in question
+    assert not any('up to the cap' in n or n.startswith('Low-income test') for n in found)
+    assert len(notices(24000, 300000, 3, over_cap='apply', forms='jd3')) == 1
 
 
 def test_low_income_basis_notice_only_when_the_result_changes():
-    text = notices(25500, 400000, 1, over_cap='apply')[-1]
-    assert text.startswith('Low-income test') and '$3,954.00' in text and '$1,966.29' in text
-    assert 'the low-income rule would not apply' in text
-    # $300 here, but at least $600 on the form's test
-    text = notices(18000, 400000, 1, over_cap='apply')[-1]
-    assert '$300.00 a year. Form UD-8(3)' in text and 'would be $600.00 a year' in text
-    assert not any('Low-income test' in n for n in notices(25500, 400000, 1))
+    text = basis_notice(25500, 400000, 1)
+    assert '$3,954.00' in text and '$1,966.29' in text
+    assert 'the low-income rule would not apply, and neither would the low-income notes above' in text
+    assert text.endswith('Affected: JD-3 page 10; JD-4 pages 7, 8 and 13; UCS-111 item H.')
+    # $300 here, but $600 on the form's test
+    text = basis_notice(18000, 400000, 1)
+    assert 'got $300.00 a year' in text and 'would be $600.00 a year, and add-on expenses would be' in text
+    assert not any(n.startswith('Low-income test') for n in notices(25500, 400000, 1))
+
+
+def test_low_income_basis_notice_leaves_out_lines_that_print_the_agreed_amount():
+    dev = {'deviate': True, 'agreed_amount': 100, 'deviation_reason': 'a', 'court_deviation_reason': 'b'}
+    assert basis_notice(25500, 400000, 1, **dev).endswith(
+        'Affected: JD-3 page 10; JD-4 page 7 and the amount the page 8 deviation is measured against.')
+    assert basis_notice(25500, 400000, 1, forms='ucs111', **dev) is None
+
+
+@pytest.mark.parametrize('payor, items, pages', [
+    ('spouse2', 1, 'JD-3 page 11,'), ('spouse2', 3, 'JD-3 pages 11 and 12,'), ('spouse1', 3, 'JD-3 page 11,')])
+def test_add_on_notice_education_pages(payor, items, pages):
+    d = load('case-template.json')
+    d['income'] = {payor: {'A': 24000}, 'spouse1' if payor == 'spouse2' else 'spouse2': {'A': 30000}}
+    d['child_support'].update(custodial_parent='spouse1' if payor == 'spouse2' else 'spouse2',
+                              education={payor: [{'for': 'CAMP', 'amount': '100', 'pct': '50%'}] * items})
+    text = attorney_notices(d, cssa.compute(d), ['jd3', 'jd4'], IN_2026)[1]
+    assert f'education ({pages} JD-4 page 14)' in text
+
+
+def test_add_on_notice_ignores_zero_shares():
+    zero = {'pct': 0, 'amount': '0'}
+    text = notices(24000, 30000, 2, child_care={'spouse2': {**zero, 'frequency': 'month'}},
+                   education={'spouse2': [{'for': 'CAMP', **zero}]}, health={'spouse2_pct': '0%'})[1]
+    assert 'do not give the paying spouse a share above zero' in text
 
 
 def test_missing_court_reason_notice():
@@ -167,18 +201,51 @@ def test_missing_court_reason_notice():
     assert 'JD-4 page 8' in text and '$1,500.00 every month' in text and '$1,979.17' in text
 
 
-def test_ucs111_income_notice():
-    text, = notices(95000, 60000, 2, rows={'C': 5890, 'D': 1377.5})
-    assert 'UCS-111 item G' in text and 'rows C, D' in text
-    assert '$87,732.50' in text and '$60,000.00 and $95,000.00' in text
-    assert notices(95000, 60000, 2, rows={'C': 5890}, forms='jd2,jd3,jd4') == []
+def test_deviation_equal_to_the_presumptive_amount_is_pointed_out():
+    dev = {'deviate': True, 'agreed_amount': 1979.17, 'deviation_reason': 'a'}
+    text, = notices(95000, 60000, 2, court_deviation_reason='b', **dev)
+    assert 'equals the presumptive amount' in text and 'JD-4 pages 8 and 15' in text
+    missing = notices(95000, 60000, 2, court_deviation_reason='', **dev)[1]
+    assert 'JD-4 page 8, missing reason' in missing and 'from the presumptive' not in missing
 
 
-def test_maintenance_between_spouses_is_not_a_ucs111_mismatch():
+def test_income_notice_covers_both_forms_is_short_and_last():
+    rows = {'C': 5890, 'D': 1377.5}
+    text, = notices(95000, 60000, 2, rows=rows)
+    assert text.startswith('Income lines. JD-4 page 7 and UCS-111 item G print income after')
+    assert '($60,000.00 and $95,000.00)' in text and '$87,732.50 for Spouse 2' in text
+    assert 'DRL 240(1-b)(b)(5)(vii)' in text
+    assert 'JD-4 page 7 prints' in notices(95000, 60000, 2, rows=rows, forms='jd4')[0]
+    assert 'UCS-111 item G prints' in notices(95000, 60000, 2, rows=rows, forms='ucs111')[0]
+    assert notices(95000, 60000, 2, rows=rows, forms='jd2,jd3') == []
+    assert notices(24000, 300000, 3, rows=rows, over_cap='apply')[-1].startswith('Income lines')
+
+
+def test_maintenance_between_spouses_is_not_an_income_mismatch():
     d = load('case-template.json')
     d['income'] = {'spouse1': {'A': 60000}, 'spouse2': {'A': 95000}}
     d['maintenance'] = {'type': 'in_form', 'payor': 'spouse2', 'amount': 500, 'frequency': 'month'}
-    assert attorney_notices(d, cssa.compute(d), ['ucs111'], IN_2026) == []
+    assert attorney_notices(d, cssa.compute(d), ['jd4', 'ucs111'], IN_2026) == []
+
+
+def test_percent_signs_print_like_plain_numbers_and_bad_ones_write_nothing(tmp_path):
+    d = load('case-template.json')
+    texts = []
+    for sign in ('', '%'):
+        d['child_support']['health'].update(spouse1_pct='57' + sign, spouse2_pct='43' + sign,
+                                            unreimbursed={'spouse1_pct': '57' + sign, 'spouse2_pct': '43' + sign})
+        case = tmp_path / 'c.json'
+        case.write_text(json.dumps(d))
+        p = run(str(case), tmp_path / f'out{len(texts)}')
+        assert p.returncode == 0, p.stderr
+        texts.append([[page.extract_text() for page in PdfReader(tmp_path / f'out{len(texts)}' / name).pages]
+                      for name in list(PAGES)[:8]])
+    assert texts[0] == texts[1]
+    d['child_support']['child_care']['spouse2']['pct'] = 'half'
+    case.write_text(json.dumps(d))
+    p = run(str(case), tmp_path / 'bad')
+    assert p.returncode != 0 and '"half" is not a percentage' in p.stderr and 'Traceback' not in p.stderr
+    assert not (tmp_path / 'bad').exists()
 
 
 def test_expired_figures_notice():
@@ -205,7 +272,7 @@ def test_filler_prints_notices_after_the_forms_without_names(tmp_path):
     printed = p.stdout[p.stdout.index('NOTE FOR ATTORNEY'):]
     assert 'wrote' not in printed
     text = ' '.join(printed.split())
-    for start in ('Income over the $193,000 cap', 'JD-4 page 8, missing reason', 'UCS-111 item G'):
+    for start in ('Income over the $193,000 cap', 'JD-4 page 8, missing reason', 'Income lines. JD-4 page 7'):
         assert 'NOTE FOR ATTORNEY: ' + start in text
     people = [d['spouse1'], d['spouse2'], *d['children']]
     for name in {p[k] for p in people for k in ('first', 'last') if p.get(k)}:

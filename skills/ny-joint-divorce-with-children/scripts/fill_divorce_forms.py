@@ -206,8 +206,32 @@ def money(v):
     return f'{v:,.2f}'
 
 
+def percent(v):
+    """A percentage as a number. Accepts 57, "57" and "57%"; blank is 0."""
+    if v in (None, ''):
+        return 0.0
+    try:
+        return float(str(v).strip().removesuffix('%'))
+    except ValueError:
+        raise SystemExit(f'"{v}" is not a percentage - enter a number such as 57 or 57%') from None
+
+
 def pct(v):
-    return '' if v in (None, '') else f'{float(v):g}'
+    return '' if v in (None, '') else f'{percent(v):g}'
+
+
+def check_percentages(d):
+    """Stop on a percentage that is not a number before any form is written."""
+    cs = d['child_support']
+    h = cs.get('health') or {}
+    shares = [*(cs.get('child_care') or {}).values(),
+              *(item for items in (cs.get('education') or {}).values() for item in items or [])]
+    for v in [s.get('pct') for s in shares if s] + [
+            src.get(k) for src, keys in ((h, ('spouse1_pct', 'spouse2_pct')),
+                                         (h.get('unreimbursed') or {}, ('spouse1_pct', 'spouse2_pct')),
+                                         (d.get('property_allocation') or {}, ('plaintiff_pct', 'defendant_pct')))
+            for k in keys]:
+        percent(v)
 
 
 def address_lines(sp):
@@ -1192,7 +1216,7 @@ def build_ucs111(d, r):
     un = h.get('unreimbursed', {})
     for sp, x in (('spouse1', 86), ('spouse2', 198)):
         k = sp + '_pct'
-        if float(h.get(k) or 0) > 0 or float(un.get(k) or 0) > 0:
+        if percent(h.get(k)) > 0 or percent(un.get(k)) > 0:
             x_left(x, 512.3)
         if cc.get(sp):
             x_left(x, 535.4)
@@ -1261,119 +1285,161 @@ def build_passthrough(d, r=None):
 
 
 # =========================================================================== attorney notices
+WORKSHEET = "Form UD-8(3), the court's child support worksheet (not in this packet),"
+
+
 def attorney_notices(d, r, wanted, today=None):
     """Points an attorney must look at before filing. Prints nothing on the forms.
 
     Each notice names the form, page and figures, and never a party or child:
-    the text ends up in chat logs. r is None when no support was computed.
+    the text ends up in chat logs. r is None when no support was computed. The
+    income notice fits most real cases, so it is short and always last.
     """
-    if not r:
-        return []
-    cs = d['child_support']
     jd3, jd4, ucs = (k in wanted for k in ('jd3', 'jd4', 'ucs111'))
-    if not (jd3 or jd4 or ucs):
+    if not r or not (jd3 or jd4 or ucs):
         return []
     usd = lambda v: '$' + cssa.money(v)
-    per = {'week': 'week', 'two_weeks': 'two weeks', 'month': 'month'}[r['frequency']]
-    presumptive = f"{usd(r['presumptive_per_payment'])} every {per} ({usd(r['presumptive_annual'])} a year)"
-    capped, over, low = r['ncp_capped'], r['ncp_over_cap'], r['low_income']
+    per = 'every ' + {'week': 'week', 'two_weeks': 'two weeks', 'month': 'month'}[r['frequency']]
+    each, year = usd(r['presumptive_per_payment']) + ' ' + per, usd(r['presumptive_annual']) + ' a year'
+    capped, over, low, deviate = r['ncp_capped'], r['ncp_over_cap'], r['low_income'], r['deviate']
     out = cssa.stale_figures(d, today)
 
     if low and jd4 and capped != r['presumptive_annual']:
         out.append(
             f'JD-4 page 7, low-income rule. The pro rata share line prints {usd(capped)} a year, the share before the '
             'low-income rule. The form\'s next sentence calls that figure "the presumptive amount of child support". '
-            f'The line below it prints the amount after the rule in DRL 240(1-b)(d): {presumptive}. The two lines '
-            'contradict each other as printed. An attorney must decide how to correct page 7 before filing.')
+            f'The line below it prints {each}, worked out from the {year} that results after the rule in DRL '
+            '240(1-b)(d). The two lines contradict each other as printed. An attorney must decide how to correct page 7 '
+            'before filing.')
     if low:
-        out.append(_add_on_notice(cs, r, jd3, jd4, ucs))
-    if over:
+        out.append(_add_on_notice(d['child_support'], r, jd3, jd4, ucs))
+        basis = _low_income_basis_notice(r, usd, jd3, jd4, ucs)
+        if basis:
+            out.append(basis)
+    if over and low and jd4:
+        out.append(
+            f'JD-4 page 8, income over the $193,000 cap. It prints {usd(over)} a year as the share on income over '
+            f'$193,000. The presumptive amount on page 7, {each}, is the low-income result, not the page 7 share plus '
+            'this one. An attorney must decide how these lines should read before filing.')
+    elif over and not low and (jd3 or jd4):
         parts = []
-        if jd4 and low:
-            parts.append(f'JD-4 page 8 prints {usd(over)} a year as the share on income over $193,000. The presumptive '
-                         f'amount printed on page 7, {presumptive}, is the low-income result, not the page 7 share '
-                         'plus this one.')
-        elif jd4:
+        if jd4:
             parts.append(f'JD-4 page 7 shows two different presumptive amounts. The pro rata share line prints '
                          f'{usd(capped)} a year, on income up to $193,000 only, and the form calls it the presumptive '
-                         f'amount. The next line prints {presumptive}, which adds the {usd(over)} share on income over '
-                         '$193,000 that page 8 shows.')
-        if jd3 and not low:
-            also = '' if r['deviate'] else ' The "amount of child support" line above it prints the same figure as ' \
-                                           '"calculated up to the cap".'
-            parts.append(f'JD-3 page 10 prints {usd(r["presumptive_annual"])} a year as the amount under the Act "up to '
-                         f'the cap of $193,000", but that figure includes the {usd(over)} over the cap; the share up to '
-                         f'the cap is {usd(capped)}.' + also)
-        elif jd3:
-            parts.append(f'JD-3 page 10 prints {usd(r["presumptive_annual"])} a year as the amount under the Act "up to '
-                         'the cap of $193,000", but it was worked out from income both under and over the cap.')
-        if parts:
-            out.append('Income over the $193,000 cap. ' + ' '.join(parts)
-                       + ' An attorney must decide how these lines should read before filing.')
-    basis = _low_income_basis_notice(r, usd, jd3, jd4, ucs) if over and low else None
-    if basis:
-        out.append(basis)
-    if jd4 and r['deviate'] and not str(cs.get('court_deviation_reason') or '').strip():
-        out.append(
-            f"JD-4 page 8, missing reason. The form marks the agreed {usd(r['agreed_per_payment'])} every {per} as a "
-            f"deviation from {usd(r['presumptive_per_payment'])}, but the lines for why the court finds the deviation "
-            'just and appropriate are blank (child_support.court_deviation_reason). DRL 240(1-b)(h) says a judgment on '
-            'an agreement that deviates "shall set forth the court\'s reasons for such deviation".')
-    if ucs:
-        gross = {s: r['income_rows'][s]['A'] for s in ('spouse1', 'spouse2')}
-        if r['maintenance_payor']:
-            gross[r['maintenance_payor']] -= r['maintenance_annual']
-            gross[other(r['maintenance_payor'])] += r['maintenance_annual']
-        gross = {s: round(max(v, 0.0), 2) for s, v in gross.items()}
-        if gross != r['adjusted']:
-            rows = [k for k in 'BCDEF' if any(r['income_rows'][s][k] for s in gross)]
-            out.append(
-                f"UCS-111 item G. It prints {usd(r['adjusted']['spouse1'])} for the Plaintiff and "
-                f"{usd(r['adjusted']['spouse2'])} for the Defendant, after the deductions on JD-3 page 4 "
-                f"({'row' if len(rows) == 1 else 'rows'} {', '.join(rows)}). The form's instructions say \"Use gross "
-                'income figures", adjusted for maintenance between the spouses. On the incomes entered in row A that '
-                f"would be {usd(gross['spouse1'])} and {usd(gross['spouse2'])}. An attorney should confirm which "
-                'figures item G needs.')
+                         f'amount. The next line prints {each}, worked out from {year}, which adds the {usd(over)} '
+                         'share on income over $193,000 that page 8 shows.')
+        if jd3:
+            parts.append(f'JD-3 page 10 prints {year} as the amount under the Act "up to the cap of $193,000", but that '
+                         f'figure includes the {usd(over)} over the cap; the share up to the cap is {usd(capped)}.')
+            if not deviate:
+                parts.append('The "amount of child support" line above it prints the same figure as "calculated up to '
+                             'the cap".')
+        out.append('Income over the $193,000 cap. ' + ' '.join(parts)
+                   + ' An attorney must decide how these lines should read before filing.')
+    if deviate:
+        out += _deviation_notices(d['child_support'], r, usd, per, jd3, jd4, ucs)
+    if jd4 or ucs:
+        out += _income_notice(r, usd, jd4, ucs)
     return out
+
+
+def _form_only_low_income(r):
+    """(tier, yearly amount) on UD-8(3) Section II, which tests income after the up-to-cap share (Line 8) only."""
+    income = r['adjusted'][r['non_custodial']]
+    left = income - r['ncp_capped']
+    if left < cssa.POVERTY:
+        return 'poverty', 300.0
+    if left < cssa.SSR:
+        return 'self_support_reserve', max(600.0, income - cssa.SSR)
+    return None, None
+
+
+def _low_income_basis_notice(r, usd, jd3, jd4, ucs):
+    """cssa.py tests income after the whole share, including any over-cap part. None if the form's test agrees."""
+    tier, amount = _form_only_low_income(r)
+    if tier == r['low_income']:
+        return None
+    where = []
+    if jd3:
+        where.append('JD-3 page 10')
+    if jd4:
+        where.append('JD-4 page 7 and the amount the page 8 deviation is measured against' if r['deviate']
+                     else 'JD-4 pages 7, 8 and 13')
+    if ucs and not r['deviate']:
+        where.append('UCS-111 item H')
+    if not where:
+        return None
+    result = (f'the low-income amount would be {usd(amount)} a year, and add-on expenses would be up to the court'
+              if tier else 'the low-income rule would not apply, and neither would the low-income notes above')
+    return (f'Low-income test, over-cap income. This calculator applied the low-income rule after subtracting the whole '
+            f"share, {usd(r['ncp_capped'] + r['ncp_over_cap'])} a year including income over $193,000, and got "
+            f"{usd(r['presumptive_annual'])} a year. {WORKSHEET} subtracts only the share up to $193,000, "
+            f"{usd(r['ncp_capped'])} a year. On that test {result}. An attorney must decide which test applies. "
+            f"Affected: {'; '.join(where)}.")
 
 
 def _add_on_notice(cs, r, jd3, jd4, ucs):
     payor, h = r['non_custodial'], cs.get('health') or {}
+
+    def share(item):        # a ticked entry with nothing typed counts; one that says 0 does not
+        typed = [v for v in (item.get('pct'), item.get('amount')) if v not in (None, '')]
+        return not typed or any(cssa._num(str(v).replace('%', '')) for v in typed)
+
+    care = (cs.get('child_care') or {}).get(payor)
+    # JD-3 puts Spouse 2's third education item on page 12, everything else on page 11
+    edu = sorted({'12' if payor == 'spouse2' and i == 2 else '11'
+                  for i, item in enumerate((cs.get('education') or {}).get(payor) or []) if share(item)})
     filled = [(label, p3, p4) for label, has, p3, p4 in (
-        ('child care', (cs.get('child_care') or {}).get(payor), '11', '14'),
-        ('education', (cs.get('education') or {}).get(payor), '11-12', '14'),
-        ('health insurance premium', float(h.get(payor + '_pct') or 0), '12', '15'),
-        ('uninsured health care', float((h.get('unreimbursed') or {}).get(payor + '_pct') or 0), '12', '15')) if has]
-    where = lambda p3, p4: ', '.join(([f'JD-3 page {p3}'] if jd3 else []) + ([f'JD-4 page {p4}'] if jd4 else [])
-                                     + (['UCS-111 item I'] if ucs else []))
+        ('child care', care and share(care), ['11'], '14'),
+        ('education', edu, edu, '14'),
+        ('health insurance premium', percent(h.get(payor + '_pct')), ['12'], '15'),
+        ('uninsured health care', percent((h.get('unreimbursed') or {}).get(payor + '_pct')), ['12'], '15')) if has]
+    where = lambda p3, p4: ', '.join(
+        ([f"JD-3 page{'s' if len(p3) > 1 else ''} {' and '.join(p3)}"] if jd3 else [])
+        + ([f'JD-4 page {p4}'] if jd4 else []) + (['UCS-111 item I'] if ucs else []))
     if r['low_income'] == 'poverty':
-        rule = 'When the rule sets support at $300 a year, Form UD-8(3) says "Add on Expenses will not apply".'
+        rule = f'When the rule sets support at $300 a year, {WORKSHEET} says "Add on Expenses will not apply".'
     else:
-        rule = 'Between the poverty level and the self-support reserve, Form UD-8(3) says the court has discretion ' \
+        rule = f'Between the poverty level and the self-support reserve, {WORKSHEET} says the court has discretion ' \
                'whether to award them.'
     listed = ('The forms give the paying spouse a share of: '
               + '; '.join(f'{label} ({where(p3, p4)})' for label, p3, p4 in filled) + '.') if filled else \
-        'No add-on share is filled in for the paying spouse.'
+        'The forms do not give the paying spouse a share above zero.'
     return f'Add-on expenses, low-income rule. {rule} {listed} An attorney should review add-on expenses before filing.'
 
 
-def _low_income_basis_notice(r, usd, jd3, jd4, ucs):
-    """cssa.py tests income after the whole share; UD-8(3) Section II tests the up-to-cap share (Line 8) only."""
-    left = r['adjusted'][r['non_custodial']] - r['ncp_capped']
-    on_form = 'poverty' if left < cssa.POVERTY else 'self_support_reserve' if left < cssa.SSR else None
-    if on_form == r['low_income']:
-        return None
-    if on_form:
-        amount = max(600.0, r['adjusted'][r['non_custodial']] - cssa.SSR)
-        result = f'the low-income amount would be {usd(amount)} a year'
-    else:
-        result = 'the low-income rule would not apply'
-    where = ', '.join((['JD-3 page 10'] if jd3 else []) + (['JD-4 pages 7, 8 and 13'] if jd4 else [])
-                      + (['UCS-111 item H'] if ucs else []))
-    return (f'Low-income test, over-cap income. This calculator applied the low-income rule after subtracting the whole '
-            f"share, {usd(r['ncp_capped'] + r['ncp_over_cap'])} a year including income over $193,000, and got "
-            f"{usd(r['presumptive_annual'])} a year. Form UD-8(3), Section II, subtracts only the share up to $193,000, "
-            f"{usd(r['ncp_capped'])}; on that test {result}. An attorney must decide which applies. Affected: {where}.")
+def _deviation_notices(cs, r, usd, per, jd3, jd4, ucs):
+    out = []
+    agreed = usd(r['agreed_per_payment']) + ' ' + per
+    same = r['agreed_per_payment'] == r['presumptive_per_payment']
+    if same:
+        where = '; '.join((['JD-3 page 11'] if jd3 else []) + (['JD-4 pages 8 and 15'] if jd4 else [])
+                          + (['UCS-111 item J'] if ucs else []))
+        out.append(f'Deviation with no difference. The agreed amount, {agreed}, equals the presumptive amount, but the '
+                   f'forms mark it as a deviation ({where}). An attorney should confirm which is meant.')
+    if jd4 and not str(cs.get('court_deviation_reason') or '').strip():
+        against = '' if same else f" from the presumptive {usd(r['presumptive_per_payment'])}"
+        out.append(
+            f'JD-4 page 8, missing reason. The form marks the agreed {agreed} as a deviation{against}, but the lines for '
+            'why the court finds the deviation just and appropriate are blank. DRL 240(1-b)(h) says a judgment on an '
+            'agreement that deviates "shall set forth the court\'s reasons for such deviation".')
+    return out
+
+
+def _income_notice(r, usd, jd4, ucs):
+    gross = {s: r['income_rows'][s]['A'] for s in ('spouse1', 'spouse2')}
+    if r['maintenance_payor']:
+        gross[r['maintenance_payor']] -= r['maintenance_annual']
+        gross[other(r['maintenance_payor'])] += r['maintenance_annual']
+    gross = {s: round(max(v, 0.0), 2) for s, v in gross.items()}
+    if gross == r['adjusted']:
+        return []
+    lines = ' and '.join((['JD-4 page 7'] if jd4 else []) + (['UCS-111 item G'] if ucs else []))
+    prints, describes = ('print', 'both forms describe') if jd4 and ucs else ('prints', 'the form describes')
+    return [f"Income lines. {lines} {prints} income after the JD-3 page 4 deductions ({usd(r['adjusted']['spouse1'])} "
+            f"for Spouse 1, {usd(r['adjusted']['spouse2'])} for Spouse 2), though {describes} gross income adjusted for "
+            f"maintenance ({usd(gross['spouse1'])} and {usd(gross['spouse2'])}). DRL 240(1-b)(b)(5)(vii) takes those "
+            'deductions off before support is worked out; an attorney should confirm which figures belong there.']
 
 
 # =========================================================================== main
@@ -1419,6 +1485,7 @@ def main():
         raise SystemExit('unknown form key(s): ' + ', '.join(unknown))
 
     split_children(d)          # validates every child is under 21 before anything is written
+    check_percentages(d)
     r = None
     if not a.no_cssa and not has_support_order(d):
         r = cssa.compute(d)

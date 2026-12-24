@@ -137,20 +137,27 @@ def compute(case):
 
 
 def stale_figures(case, today=None):
-    """Warnings for figures that have expired by the filing date (as_of) or by today."""
+    """Warnings for figures that have expired by today or by the filing date.
+
+    The filing date is as_of, or date_summons_filed when as_of is missing.
+    """
     on = today or dt.date.today()
-    if case.get('as_of'):
-        on = max(on, dt.datetime.strptime(case['as_of'], '%m/%d/%Y').date())
+    filed = case.get('as_of') or case.get('date_summons_filed')
+    if filed:
+        try:
+            on = max(on, dt.datetime.strptime(str(filed).strip(), '%m/%d/%Y').date())
+        except ValueError:      # not a full date yet; go by today
+            pass
     out = []
     if on >= SSR_UNTIL:
         out.append(f'The poverty level (${POVERTY:,}) and self-support reserve (${SSR:,}) used here are the 2026 '
                    f'figures. New York revises them every March 1, and this case is dated or being run on '
-                   f'{on:%m/%d/%Y}. Check the current Child Support Standards Chart (LDSS 4515) and update POVERTY, '
-                   'SSR and SSR_UNTIL in scripts/cssa.py before relying on the child support figures.')
+                   f'{on:%m/%d/%Y}. Check the current Child Support Standards Chart (LDSS 4515), and have whoever '
+                   'maintains this tool update it before relying on the child support figures.')
     if on >= CAP_UNTIL:
         out.append(f'The ${CAP:,} combined income cap used here was due for revision on {CAP_UNTIL:%m/%d/%Y}, and this '
-                   f'case is dated or being run on {on:%m/%d/%Y}. Check for a newer court packet and update CAP and '
-                   'CAP_UNTIL in scripts/cssa.py before relying on the child support figures.')
+                   f'case is dated or being run on {on:%m/%d/%Y}. Check for a newer court packet, and have whoever maintains '
+                   'this tool update it before relying on the child support figures.')
     return out
 
 

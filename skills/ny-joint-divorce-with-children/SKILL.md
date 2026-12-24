@@ -81,7 +81,10 @@ of files when a form's wording conflicts with the figures on it, a required
 reason is missing, or the 2026 figures have expired. Give each one to the user
 in full, with its form, page and dollar amounts, and say an attorney has to
 settle it before filing. Don't summarize them away, choose an answer, or change
-a figure to make the note go away.
+a figure to make the note go away. The "Income lines" note comes up on most cases
+with payroll taxes and is always last; keep it after the others. If a note says
+the figures are out of date, the constants to update are at the top of
+`scripts/cssa.py`.
 
 **DOH-2168 race boxes (15/19) are never filled.** Leave them for the parties
 to complete by hand if they choose.
