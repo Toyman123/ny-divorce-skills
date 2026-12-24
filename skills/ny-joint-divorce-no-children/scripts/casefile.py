@@ -98,6 +98,17 @@ def load_case(path):
 MIN_SIZE = 6.0            # smallest type used to make an answer fit its blank
 
 
+def wrap(text, font, size, width):
+    """Break text after spaces or hyphens into lines no wider than `width` (a longer single word stays whole)."""
+    lines = ['']
+    for piece in re.findall(r'[^\s-]*-+|[^\s-]+|\s+', text):
+        if not lines[-1] or stringWidth((lines[-1] + piece).rstrip(), font, size) <= width:
+            lines[-1] += piece
+        else:
+            lines.append(piece.lstrip())
+    return [ln.strip() for ln in lines if ln.strip()] or ['']
+
+
 def fit(text, font, size, width, rows=1, smallest=MIN_SIZE, wrap_size=9):
     """(lines, size) that fit a blank `width` points wide, or None.
 
@@ -111,13 +122,7 @@ def fit(text, font, size, width, rows=1, smallest=MIN_SIZE, wrap_size=9):
         return [text], z
     z = min(size, wrap_size)
     while rows > 1 and z >= smallest:
-        lines = ['']
-        for piece in re.findall(r'[^\s-]*-+|[^\s-]+|\s+', text):       # may break after a space or hyphen
-            if stringWidth((lines[-1] + piece).rstrip(), font, z) <= width:
-                lines[-1] += piece
-            else:
-                lines.append(piece.lstrip())
-        lines = [ln.strip() for ln in lines if ln.strip()]
+        lines = wrap(text, font, z, width)
         if len(lines) <= rows and all(stringWidth(ln, font, z) <= width for ln in lines):
             return lines, z
         z -= 0.5

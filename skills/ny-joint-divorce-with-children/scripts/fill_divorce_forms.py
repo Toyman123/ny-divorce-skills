@@ -146,6 +146,30 @@ class Sheet:
     def rot_mark(self, page, u, v, size=7):
         self.items.append((page, u * SCALE, v * SCALE, None, 'X', size, 'rotc'))
 
+    # ---- attached sheets
+    def attach_children(self, page, title, children, custody=False):
+        """Everything the JD-3 child blocks ask for, one labelled line each. SSNs are written by hand."""
+        rows = []
+        for c in children:
+            child = c['last'].path.split('.')[0]
+            for key in ('address', 'lives_with', 'relationship', 'public_assistance'):
+                if c.get(key) in (None, ''):
+                    self.warn(page, f'{child}.{key}', 'missing from the case file; the form asks for it, so it is blank '
+                              'on the attached sheet.' + (' That is right only if there is an Address Confidentiality '
+                                                          'Order.' if key == 'address' else ''))
+            assistance = {True: 'Yes', False: 'No'}.get(c.get('public_assistance'), '')
+            rows += [f'Name: {full_name(c)}', f"Date of birth: {c['dob']}        SSN: ____________________",
+                     f"Address: {c.get('address', '')}", f"Lives with: {c.get('lives_with', '')}",
+                     f"Relationship to child: {c.get('relationship', '')}",
+                     f"Child receives public assistance: {assistance}"]
+            if custody:
+                for kind in ('legal', 'physical'):
+                    who = {'joint': f'Joint {kind} custody', 'spouse1': 'To Spouse 1',
+                           'spouse2': 'To Spouse 2'}[c[f'{kind}_custody']]
+                    rows.append(f'{kind.capitalize()} custody: {who}')
+            rows.append('')
+        self.extra_pages.append((title, rows))
+
     # ---- output
     def render(self, reader_pages, out_path):
         writer = PdfWriter()
@@ -180,7 +204,8 @@ class Sheet:
                 buf.seek(0)
                 page.merge_page(PdfReader(buf).pages[0])
         for title, rows in self.extra_pages:
-            writer.add_page(PdfReader(attachment_page(title, rows)).pages[0])
+            for page in PdfReader(attachment_page(title, rows)).pages:
+                writer.add_page(page)
         with open(out_path, 'wb') as fh:
             writer.write(fh)
         for w in dict.fromkeys(self.warnings):
@@ -195,8 +220,15 @@ def attachment_page(title, rows):
     c.setFont(FONT, 10)
     y = 696
     for row in rows:
-        c.drawString(72, y, row)
-        y -= 16
+        if y < (190 if row.startswith('Name: ') else 60):      # start a child on a new sheet rather than split it
+            c.showPage()
+            c.setFont(BOLD, 12)
+            c.drawString(72, 720, title + ' (continued)')
+            c.setFont(FONT, 10)
+            y = 696
+        for n, line in enumerate(casefile.wrap(row, FONT, 10, 456)):
+            c.drawString(72 + 12 * (n > 0), y, line)
+            y -= 16
     c.save()
     buf.seek(0)
     return buf
@@ -404,10 +436,7 @@ def build_jd3(d, r):
         s.q(pg, 400.8, {'joint': 373.3, 'spouse1': 400.9, 'spouse2': 414.7}[ch['physical_custody']] + dy)
     if len(minors) > 3:
         s.q(7, 76.7, 262.4)
-        s.extra_pages.append(('JD-3 Attachment - Additional children under 18', [
-            f"{full_name(c)}  DOB {c['dob']}  legal: {c['legal_custody']}  physical: {c['physical_custody']}"
-            f"  lives with: {c.get('lives_with', '')}  public assistance: {'yes' if c.get('public_assistance') else 'no'}"
-            for c in minors[3:]]))
+        s.attach_children(7, 'JD-3 Attachment - Additional children under 18', minors[3:], custody=True)
     # p7-8 children 18-20
     for ch, (pg, dy) in zip(adults, A18_SLOT):
         s.r(pg, 121, 357.5 + dy, full_name(ch), width=278)
@@ -418,8 +447,7 @@ def build_jd3(d, r):
         s.b(pg, 260.9 if ch.get('public_assistance') else 303.3, 470.7 + dy)
     if len(adults) > 3:
         s.q(8, 81.3, 236.6)
-        s.extra_pages.append(('JD-3 Attachment - Additional children aged 18-20', [
-            f"{full_name(c)}  DOB {c['dob']}  lives with: {c.get('lives_with', '')}" for c in adults[3:]]))
+        s.attach_children(8, 'JD-3 Attachment - Additional children aged 18-20', adults[3:])
 
     # p8 custody + parenting time (only meaningful with children under 18)
     cu = d.get('custody', {})
