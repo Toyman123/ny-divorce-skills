@@ -27,7 +27,7 @@ Any value left as `""` is skipped - nothing is drawn. Booleans are real JSON boo
 | `settlement_agreement` | boolean; drives JD-6 ¶6 Box A vs Box B |
 | `venue_other_reason` | JD-2 "Other reason" the county was chosen, or `""` |
 | `serves_judgment` | `spouse1` or `spouse2` |
-| `note_of_issue_filed_by` | `plaintiff`, `plaintiff_attorney`, `defendant` |
+| `note_of_issue_filed_by` | `plaintiff`, `plaintiff_attorney`, `defendant`, `defendant_attorney` |
 | `issue_joined` | `waiver` or `default` |
 | `income` | `{"spouse1": {...}, "spouse2": {...}}` with keys `A`-`H` |
 | `decree_granted_to` | usually `PLAINTIFF` |

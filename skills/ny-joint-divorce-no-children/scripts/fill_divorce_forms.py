@@ -340,8 +340,8 @@ def build_jd5(d):
 
     s.text(8, 222, 197.9, full_name(s1), 10, width=242)
     s.text(8, 389, 434.7, full_name(s1), 10, width=147, rows=2)
-    s.text(9, 222, 197.9, full_name(s2), 10)
-    s.text(9, 389, 434.7, full_name(s2), 10)
+    s.text(9, 222, 108.5, full_name(s2), 10, width=242, rows=2)      # page 9 is laid out differently from page 8
+    s.text(9, 385, 362.1, full_name(s2), 10, width=151, rows=2)
     return s
 
 
@@ -352,27 +352,27 @@ def build_noi(d):
     s.img_text(1, [560, 566, 765, 592], d['county'], 11)
     s.img_text(1, [360, 655, 950, 686], full_name(s1), 11, rows=2)
     s.img_text(1, [360, 855, 950, 886], full_name(s2), 11, rows=2)
-    s.img_text(1, [1275, 655, 1660, 686], d['index_no'], 11)
-    filed = {'plaintiff': [688, 1065, 705, 1086], 'plaintiff_attorney': [803, 1065, 820, 1086],
-             'defendant': [1042, 1065, 1059, 1086]}
+    s.img_text(1, [1292, 663, 1700, 694], d['index_no'], 11)
+    filed = {'plaintiff': [550, 1065, 570, 1086], 'plaintiff_attorney': [803, 1065, 820, 1086],
+             'defendant': [1173, 1065, 1193, 1086], 'defendant_attorney': [550, 1101, 570, 1122]}
     s.img_mark(1, filed[d['note_of_issue_filed_by']], 6.5)
-    s.img_text(1, [1180, 1150, 1700, 1180], d['date_summons_filed'], 10)
-    s.img_text(1, [1200, 1225, 1700, 1255], d['date_summons_served'], 10)
-    joined = {'waiver': [1000, 1298, 1018, 1319], 'default': [1180, 1298, 1198, 1319]}
+    s.img_text(1, [752, 1166, 1095, 1196], d['date_summons_filed'], 10)
+    s.img_text(1, [790, 1233, 1100, 1263], d['date_summons_served'], 10)
+    joined = {'waiver': [1000, 1298, 1018, 1319], 'default': [1229, 1298, 1248, 1319]}
     s.img_mark(1, joined[d['issue_joined']], 6.5)
-    for sp, dy in ((s1, 0), (s2, 261)):        # line 12 - plaintiff side, line 13 - defendant side
-        s.img_mark(1, [615, 1529 + dy, 634, 1551 + dy] if sp['represented'] else [356, 1529 + dy, 374, 1551 + dy], 6.5)
+    # line 12 - plaintiff side, line 13 - defendant side: (own box, attorney box, bottom y of name, address 1, address 2, phone, fax)
+    for sp, party, atty, ys in ((s1, [356, 1529, 374, 1551], [615, 1529, 634, 1551], (1590, 1620, 1648, 1690, 1718)),
+                                (s2, [356, 1790, 374, 1812], [641, 1790, 660, 1812], (1850, 1879, 1907, 1950, 1978))):
+        s.img_mark(1, atty if sp['represented'] else party, 6.5)
         if sp['represented']:
             who, phone = casefile.tag(sp['attorney_name'] + ', ESQ.', sp['attorney_name']), sp['attorney_phone']
-            line1, line2 = sp['attorney_address_line1'], sp['attorney_address_line2']
+            line1, line2, fax = sp['attorney_address_line1'], sp['attorney_address_line2'], sp.get('attorney_fax', '')
         else:
-            who, phone = full_name(sp), sp['phone']
+            who, phone, fax = full_name(sp), sp['phone'], ''
             line1, line2 = (sp['address'].split(', ', 1) + [''])[:2]
-        s.img_text(1, [700, 1562 + dy, 1500, 1590 + dy], who, 10)
-        s.img_text(1, [358, (1594 if dy == 0 else 1592) + dy, 1200, (1620 if dy == 0 else 1618) + dy], line1, 10)
-        s.img_text(1, [358, (1622 if dy == 0 else 1620) + dy, 1200, (1648 if dy == 0 else 1646) + dy], line2, 10)
-        s.img_text(1, [538, 1662 + dy, 1000, 1690 + dy], phone, 10)
-        s.img_text(1, [538, 1690 + dy, 1000, 1718 + dy], sp.get('attorney_fax', '') if sp['represented'] else '', 10)
+        for x0, x1, y, value in zip((700, 358, 358, 538, 538), (1500, 1200, 1200, 1000, 1000), ys,
+                                    (who, line1, line2, phone, fax)):
+            s.img_text(1, [x0, y - 28, x1, y], value, 10)
     return s
 
 
@@ -394,10 +394,12 @@ def build_doh(d):
         s.img_text(1, [768, 436 + dy, 982, 470 + dy], sp['residence_state'], 9)
         s.img_text(1, [1000, 436 + dy, 1222, 470 + dy], sp['residence_county'], 9)
         loc_y = {'CITY': 419, 'TOWN': 439, 'VILLAGE': 460}[sp['locality_type']]
+        loc_y += 5 if dy else 0               # the lower block's boxes sit slightly lower on the scan
         s.img_mark(1, [1250, loc_y + dy, 1267, loc_y + 14 + dy])
-        s.img_text(1, [1332, loc_y + 1 + dy, 1670, loc_y + 19 + dy], sp['locality_name'], 8)
+        s.img_text(1, [1346 if sp['locality_type'] == 'VILLAGE' else 1332, loc_y + 1 + dy, 1670, loc_y + 19 + dy], sp['locality_name'], 8)
         s.img_text(1, [214, 506 + dy, 982, 542 + dy], sp['address_short'], 9)
-        yn = [1032, 526 + dy, 1055, 547 + dy] if sp['within_limits'] == 'YES' else [1110, 526 + dy, 1133, 547 + dy]
+        yn = (1032, 1055) if sp['within_limits'] == 'YES' else (1110, 1133)
+        yn = [yn[0], 526 + dy + (7 if dy else 0), yn[1], 547 + dy + (7 if dy else 0)]
         s.img_mark(1, yn)
         s.img_text(1, [1358, 524 + dy, 1670, 546 + dy], sp.get('if_no_town', ''), 8)
         s.img_text(1, [240, 574 + dy + (10 if dy else 0), 940, 606 + dy + (10 if dy else 0)],

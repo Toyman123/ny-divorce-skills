@@ -32,7 +32,7 @@ Dates are `MM/DD/YYYY` unless noted.
 | `settlement_agreement` | `null` or `{day: "1st", month_year: "April 2026"}` (JD-4 para 12B). |
 | `property_allocation` | UCS-111 N: `{plaintiff_pct, defendant_pct}` or `{}`. |
 | `serves_judgment` | Who serves the judgment with notice of entry. |
-| `note_of_issue_filed_by` | `plaintiff`, `plaintiff_attorney`, `defendant`. |
+| `note_of_issue_filed_by` | `plaintiff`, `plaintiff_attorney`, `defendant`, `defendant_attorney`. |
 | `issue_joined` | `waiver` (normal) or `default`. |
 | `decree_granted_to`, `legal_grounds`, `preparer_name` | DOH-2168 / RJI. |
 | `ancillary_relief` | JD-2 boxes: `none, maintenance_waived, property_waived, property, maintenance, retirement, child_support, custody, visitation, fees, former_name, order_of_protection, marital_home, court_orders, other`. |
