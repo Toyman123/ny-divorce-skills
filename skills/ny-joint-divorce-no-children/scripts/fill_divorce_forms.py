@@ -421,6 +421,36 @@ def build_jd2(d):
 
 
 # --------------------------------------------------------------------------- RJI (UD-13)
+def rji_date(s, top, text):
+    """Month, day and year between the printed slashes: ____/____/________"""
+    if not text:
+        return
+    parts = casefile.split_date(text)
+    if parts:
+        for x, part in zip((394, 417, 440), parts):
+            s.text(1, x, top, part, 7, height=9)
+    else:
+        s.warn(1, getattr(text, 'path', 'date'), 'not a MM/DD/YYYY date, so the date blank was left empty.')
+
+
+def rji_address(s, base, line1, line2=''):
+    """Street / City / State / Zip boxes, from one address line or an attorney's two lines."""
+    parts = casefile.split_address(line2 or line1)
+    if parts and not line2 and not parts[0]:
+        parts = None                      # no comma between street and city: do not guess where one ends
+    if not parts:
+        if line1 or line2:
+            s.warn(1, getattr(line2 or line1, 'path', 'address'), 'could not be split into Street / City / State / Zip '
+                   '(expected "Street, City, State 12345"). Finish the address boxes by hand.')
+        s.text(1, 181, 436.1 + base, line1, 8, height=7.5, width=171)
+        return
+    street, city, state, zip_code = parts
+    if line2:
+        street = casefile.tag(', '.join(x for x in (line1, street) if x), line1)
+    for x, width, value in ((181, 171, street), (359, 97, city), (464, 45, state), (517, 46, zip_code)):
+        s.text(1, x, 436.1 + base, value, 8, height=7.5, width=width)
+
+
 def build_rji(d):
     s = Sheet()
     s1, s2 = d['spouse1'], d['spouse2']
@@ -432,9 +462,9 @@ def build_rji(d):
 
     yes_no = lambda flag, top: s.mark(1, 263 if flag else 292, top, x1=271 if flag else 300, bot=top + 8, size=6)
     yes_no(bool(d['date_summons_filed']), 228.3)
-    s.text(1, 390, 228.3, d['date_summons_filed'], 7, height=9)
+    rji_date(s, 228.3, d['date_summons_filed'])
     yes_no(bool(d['date_summons_served']), 240.7)
-    s.text(1, 390, 241.6, d['date_summons_served'], 7, height=9)
+    rji_date(s, 241.6, d['date_summons_served'])
     yes_no(False, 253.2)                                  # children under 18
     s.mark(1, 18, 282.2, x1=27, bot=292.2, size=6)        # Note of Issue
 
@@ -448,10 +478,10 @@ def build_rji(d):
             a = sp['attorney_name'].split()
             s.text(1, 181, 389.7 + base, casefile.tag(' '.join(a[:-1]), sp['attorney_name']), 8, height=7.5, width=185)
             s.text(1, 376, 389.7 + base, a[-1] if a else '', 8, height=7.5, width=186)
-            s.text(1, 181, 436.1 + base, sp['attorney_address_line1'], 8, height=7.5, width=171)
+            rji_address(s, base, sp['attorney_address_line1'], sp['attorney_address_line2'])
             s.text(1, 181, 459.4 + base, sp['attorney_phone'], 8, height=7.5, width=169)
         else:
-            s.text(1, 181, 436.1 + base, sp['address'], 8, height=7.5)
+            rji_address(s, base, sp['address'])
             s.text(1, 181, 459.4 + base, sp['phone'], 8, height=7.5, width=169)
     s.mark(1, 567, 523.8, x1=577, bot=534.9, size=6)      # issue joined: NO
     s.text(1, 320, 731.0, d.get('preparer_name', ''), 9, height=10, width=270)

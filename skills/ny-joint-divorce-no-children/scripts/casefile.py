@@ -133,6 +133,35 @@ def mailing_lines(address, size, width):
     return tag(', '.join(parts[:street]), address), tag(', '.join(parts[street:]), address)
 
 
+STATES = '''ALABAMA ALASKA ARIZONA ARKANSAS CALIFORNIA COLORADO CONNECTICUT DELAWARE FLORIDA GEORGIA HAWAII IDAHO ILLINOIS
+INDIANA IOWA KANSAS KENTUCKY LOUISIANA MAINE MARYLAND MASSACHUSETTS MICHIGAN MINNESOTA MISSISSIPPI MISSOURI MONTANA
+NEBRASKA NEVADA NEW_HAMPSHIRE NEW_JERSEY NEW_MEXICO NEW_YORK NORTH_CAROLINA NORTH_DAKOTA OHIO OKLAHOMA OREGON
+PENNSYLVANIA RHODE_ISLAND SOUTH_CAROLINA SOUTH_DAKOTA TENNESSEE TEXAS UTAH VERMONT VIRGINIA WASHINGTON WEST_VIRGINIA
+WISCONSIN WYOMING DISTRICT_OF_COLUMBIA PUERTO_RICO N.Y. N.J. AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA
+ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA PR RI SC SD TN TX UT VT VA WA WV WI WY'''.split()
+STATE_ZIP = re.compile(r'^(?P<head>.*?)[,\s]+(?P<state>' + '|'.join(
+    re.escape(s).replace('_', r'\s+') for s in sorted(STATES, key=len, reverse=True))
+    + r')[,\s]+(?P<zip>\d{5}(-\d{4})?)(,?\s*(USA|U\.S\.A\.|UNITED STATES))?$', re.I)
+
+
+def split_address(text):
+    """'1450 X Ave, Apt 2, Bronx, New York 10456' -> (street, city, state, zip), or None if it is not clear."""
+    m = STATE_ZIP.match(text.strip())
+    if not m or not m['head'].strip(' ,'):
+        return None
+    street, _, city = m['head'].strip(' ,').rpartition(', ')
+    return tuple(tag(v.strip(' ,'), text) for v in (street, city, m['state'], m['zip']))
+
+
+def split_date(text):
+    """'05/04/2026' -> ('05', '04', '2026') for blanks with printed slashes, or None."""
+    m = re.fullmatch(r'\s*(\d{1,2})[/.-](\d{1,2})[/.-](\d{4}|\d{2})\s*', text)
+    if m:
+        return m.groups()
+    m = re.fullmatch(r'\s*(\d{4})-(\d{1,2})-(\d{1,2})\s*', text)
+    return (m[2], m[3], m[1]) if m else None
+
+
 def form_name(out_path):
     """'2-JD-5-Joint-Affirmation-FILLED.pdf' -> 'JD-5 Joint Affirmation'"""
     name = re.sub(r'^\d+-|-(FILLED|BLANK)\.pdf$', '', re.split(r'[\\/]', str(out_path))[-1])
