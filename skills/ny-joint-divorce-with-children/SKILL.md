@@ -13,6 +13,17 @@ overlay, not an annotation, so it prints and flattens correctly for court filing
 marriage under 21. If there are none, stop - that case needs the "With No
 Children" packet (JD-5/JD-6), which is a separate skill.
 
+## Requirements
+
+Python 3 with `pypdf` 4.2 or newer and `reportlab` 4 or newer:
+
+```bash
+python -m pip install --upgrade "pypdf>=4.2" "reportlab>=4"
+```
+
+The scripts check pypdf when they start and stop if it is older: 4.0 and 4.1 can
+produce a Note of Issue with no answers on it.
+
 ## What it produces
 
 Thirteen files, numbered in filing order:

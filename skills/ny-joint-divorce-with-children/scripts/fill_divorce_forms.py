@@ -21,10 +21,13 @@ Child-support figures come from cssa.py, never from the user as bare numbers.
 """
 import argparse
 import datetime as dt
-import json
 import os
 import sys
 from io import BytesIO
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import casefile  # noqa: E402
+casefile.check_pypdf()
 
 from pypdf import PdfReader, PdfWriter
 from reportlab.lib.colors import Color
@@ -32,7 +35,6 @@ from reportlab.lib.pagesizes import letter
 from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen import canvas
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cssa  # noqa: E402
 
 INK = Color(0, 0, 0)
@@ -1290,7 +1292,7 @@ def main():
 
     if len(PdfReader(a.packet).pages) != 51:
         raise SystemExit('packet does not have 51 pages - re-verify PAGES against this revision first')
-    d = json.load(open(a.case))
+    d = casefile.load_case(a.case)
     if not d.get('children'):
         raise SystemExit('no children under 21 - use the ny-joint-divorce-no-children skill instead')
     wanted = [j[0] for j in JOBS] if a.forms == 'all' else [k.strip() for k in a.forms.split(',')]

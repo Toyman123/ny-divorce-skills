@@ -13,9 +13,13 @@ use pixel coordinates from a 200 dpi render; SCALE converts them to points.
 Never put Social Security numbers in the case file - those are handwritten.
 """
 import argparse
-import json
 import os
+import sys
 from io import BytesIO
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import casefile  # noqa: E402
+casefile.check_pypdf()
 
 from pypdf import PdfReader, PdfWriter
 from reportlab.pdfgen import canvas
@@ -486,7 +490,7 @@ def main():
                          'aff_mail, aff_personal. Use "all" for the whole packet.')
     a = ap.parse_args()
 
-    d = json.load(open(a.case))
+    d = casefile.load_case(a.case)
     os.makedirs(a.out, exist_ok=True)
     jobs = [('jd2', build_jd2, '1-JD-2-Summons-FILLED.pdf'),
             ('jd5', build_jd5, '2-JD-5-Joint-Affirmation-FILLED.pdf'),

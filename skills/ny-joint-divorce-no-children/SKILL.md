@@ -14,6 +14,17 @@ of the marriage. If there are, stop and say so - that case needs the separate
 "With Children" packet (JD-3 Joint Affirmation and JD-4 Findings/Judgment), which
 this skill does not cover.
 
+## Requirements
+
+Python 3 with `pypdf` 4.2 or newer and `reportlab` 4 or newer:
+
+```bash
+python -m pip install --upgrade "pypdf>=4.2" "reportlab>=4"
+```
+
+The scripts check pypdf when they start and stop if it is older: 4.0 and 4.1 can
+produce a Note of Issue with no answers on it.
+
 ## What it produces
 
 Eleven files, numbered in filing order:
