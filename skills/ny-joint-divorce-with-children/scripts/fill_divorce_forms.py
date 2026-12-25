@@ -1239,9 +1239,9 @@ def build_ucs111(d, r):
         k = sp + '_pct'
         if percent(h.get(k)) > 0 or percent(un.get(k)) > 0:
             x_left(x, 512.3)
-        if cc.get(sp):
+        if has_share(cc.get(sp)):
             x_left(x, 535.4)
-        if edu.get(sp):
+        if any(has_share(item) for item in edu.get(sp) or []):
             x_left(x, 558.3)
     m = d.get('maintenance', {'type': 'none'})
     if m.get('type', 'none') == 'none':

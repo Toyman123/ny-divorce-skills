@@ -247,6 +247,19 @@ def test_add_on_notice_says_when_the_low_income_tier_is_disputed():
     assert 'own test' not in notices(24000, 300000, 3, **dev)[0]
 
 
+@pytest.mark.parametrize('entry, ticked', [
+    ({'pct': 0, 'amount': '0'}, False), ({'pct': '0%', 'amount': ''}, False), ({'pct': '', 'amount': '$0.00'}, False),
+    ({'pct': 43, 'amount': ''}, True), ({'pct': 0, 'amount': '300'}, True), ({'pct': 0, 'amount': 'AS AGREED'}, True)])
+def test_ucs111_ticks_add_ons_only_for_a_parent_who_pays_them(entry, ticked):
+    d = load('case-template.json')
+    d['child_support'].update(child_care={'spouse2': entry}, education={'spouse2': [{'for': 'CAMP', **entry}]},
+                              health={})
+    marks = [(i[1] > 150, i[2]) for i in filler.build_ucs111(d, cssa.compute(d)).items if i[4] in ('X', 'x')]
+    d['child_support'].update(child_care={}, education={})
+    none = [(i[1] > 150, i[2]) for i in filler.build_ucs111(d, cssa.compute(d)).items if i[4] in ('X', 'x')]
+    assert len(marks) - len(none) == (2 if ticked else 0)
+
+
 def test_worksheet_is_explained_once():
     text = ' '.join(notices(25500, 400000, 1, over_cap='apply'))
     assert text.count("the court's child support worksheet") == 1 and text.count('UD-8(3)') == 2
