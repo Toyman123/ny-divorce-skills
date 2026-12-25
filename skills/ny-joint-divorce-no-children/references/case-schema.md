@@ -12,8 +12,9 @@ Any value left as `""` is skipped - nothing is drawn. Booleans are real JSON boo
 | `marriage_city`, `marriage_county`, `marriage_state` | separate cells on DOH-2168 |
 | `marriage_date_month/day/year`, `separated_month`, `separated_year` | DOH-2168 cells |
 | `ceremony` | `civil` or `religious` |
-| `residency` | `two_years`, `one_year_married_ny` (JD-6) / `one_year_resident` (JD-5), `one_year_breakdown_ny`, `both_in_ny` |
-| `military` | boolean |
+| `barriers` | religious only: `taken` (steps taken to remove barriers to remarriage) or `waived`; anything else leaves both boxes empty with a warning |
+| `residency` | `two_years`, `one_year_married_ny`, `one_year_lived_ny`, `one_year_breakdown_ny`, `both_in_ny` |
+| `military` | `false` (neither spouse) or a list, e.g. `["spouse2"]`; `true` leaves the Spouse 1 / Spouse 2 boxes empty with a warning |
 | `children_born`, `children_under_18` | strings, `"0"` for a no-children case |
 | `maintenance` | `none` (only value wired up; anything else leaves the section blank) |
 | `marital_home` | `not_applicable` |
@@ -24,8 +25,9 @@ Any value left as `""` is skipped - nothing is drawn. Booleans are real JSON boo
 | `debt` | `not_applicable`, `separate_agreement`, `agree_that`, or `""` to leave blank |
 | `fees` | `each_own` |
 | `settlement_agreement` | boolean; drives JD-6 ¶6 Box A vs Box B |
+| `venue_other_reason` | JD-2 "Other reason" the county was chosen, or `""` |
 | `serves_judgment` | `spouse1` or `spouse2` |
-| `note_of_issue_filed_by` | `plaintiff`, `plaintiff_attorney`, `defendant` |
+| `note_of_issue_filed_by` | `plaintiff`, `plaintiff_attorney`, `defendant`, `defendant_attorney` |
 | `issue_joined` | `waiver` or `default` |
 | `income` | `{"spouse1": {...}, "spouse2": {...}}` with keys `A`-`H` |
 | `decree_granted_to` | usually `PLAINTIFF` |
@@ -42,8 +44,8 @@ Any value left as `""` is skipped - nothing is drawn. Booleans are real JSON boo
 `attorney_name`, `attorney_address_line1`, `attorney_address_line2`,
 `attorney_address_short`, `attorney_phone`, `attorney_fax`,
 `health_plan`, `health_plan_address`, `health_plan_id`, `health_plan_admin`,
-`former_last_name`, `race`, `marriage_number`,
+`former_last_name`, `marriage_number`,
 `prior_ended_death`, `prior_ended_divorce` (`NONE` checks the NONE box),
 `education_box` (13-17; a bachelor's is 16).
 
-There is deliberately no SSN key.
+There is deliberately no SSN key and no race key: DOH-2168 boxes 15/19 are never filled.

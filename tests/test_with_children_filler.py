@@ -260,9 +260,15 @@ def test_ucs111_ticks_add_ons_only_for_a_parent_who_pays_them(entry, ticked):
     assert len(marks) - len(none) == (2 if ticked else 0)
 
 
+def test_low_income_notice_says_which_figure_is_presumptive():
+    text = notices(24000, 30000, 2)[0]
+    assert 'The second figure is the presumptive amount' in text and 'strike the sentence' in text
+    assert 'Section IV' in text
+
+
 def test_worksheet_is_explained_once():
     text = ' '.join(notices(25500, 400000, 1, over_cap='apply'))
-    assert text.count("the court's child support worksheet") == 1 and text.count('UD-8(3)') == 2
+    assert text.count("the court's child support worksheet") == 1 and text.count('UD-8(3)') == 3
 
 
 def test_deviation_equal_to_the_presumptive_amount_is_pointed_out():

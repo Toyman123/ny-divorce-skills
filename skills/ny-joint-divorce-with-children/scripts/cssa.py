@@ -24,6 +24,8 @@ import datetime as dt
 import json
 import sys
 
+import casefile
+
 CAP = 193_000                 # combined parental income cap (eff. 3/1/26)
 POVERTY = 15_960              # HHS poverty guideline, 1-person household (2026)
 SSR = 21_546                  # self-support reserve = 135% of POVERTY (eff. 3/1/26)
@@ -208,7 +210,7 @@ def main():
     ap.add_argument('--case', required=True)
     ap.add_argument('--json', action='store_true')
     a = ap.parse_args()
-    case = json.load(open(a.case))
+    case = casefile.load_case(a.case)
     r = compute(case)
     print(json.dumps(r, indent=2) if a.json else worksheet(r))
     for w in stale_figures(case):

@@ -21,11 +21,14 @@ Child-support figures come from cssa.py, never from the user as bare numbers.
 """
 import argparse
 import datetime as dt
-import json
 import os
 import sys
 import textwrap
 from io import BytesIO
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import casefile  # noqa: E402
+casefile.check_pypdf()
 
 from pypdf import PdfReader, PdfWriter
 from reportlab.lib.colors import Color
@@ -33,7 +36,6 @@ from reportlab.lib.pagesizes import letter
 from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen import canvas
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cssa  # noqa: E402
 
 INK = Color(0, 0, 0)
@@ -48,6 +50,8 @@ PAGES = {'jd2': (3, 5), 'jd3': (5, 22), 'jd4': (22, 40), 'noi': (40, 41), 'rji':
          'rji_addendum': (42, 43), 'doh': (43, 44), 'notify': (44, 45), 'ucs111': (45, 46),
          'entry': (47, 48), 'aff_judgment': (48, 49), 'aff_mail': (49, 50), 'aff_personal': (50, 51)}
 DEFAULT_FORMS = 'jd2,jd3,jd4,noi,rji,rji_addendum,doh,ucs111'
+NO_BARRIERS = ('a religious ceremony needs "taken" (steps taken to remove barriers to remarriage) or "waived". '
+               'Both boxes were left empty; the spouses must choose.')
 FREQ = {'week': 0, 'two_weeks': 1, 'month': 2, 'other': 3}
 
 
@@ -56,22 +60,38 @@ class Sheet:
     """Collects placements for one extracted form, then renders them."""
 
     def __init__(self):
+        self.warnings = []       # printed when the form is written
         self.items = []          # (page, x, top, bottom, text, size, mode)
         self.extra_pages = []    # list of (title, [lines]) appended after the form
 
     # ---- text
-    def text(self, page, x, top, s, size=10, height=LINE, width=None):
-        if s in (None, ''):
+    def _place(self, page, x, top, bottom, s, size, mode, width=None, rows=1, drop=0.0,
+               smallest=casefile.MIN_SIZE, wrap_size=9):
+        """Queue text, fitted to `width` (and to `rows` lines stacked up from the rule). If it cannot fit
+        legibly the blank stays empty and the run prints a warning, rather than overprinting the form."""
+        field, s = getattr(s, 'path', ''), str(s)
+        fitted = casefile.fit(s, FONT, size, width, rows, smallest, wrap_size) if width else ([s], size)
+        if fitted is None:
+            self.warn(page, field or f'the entry starting "{s[:12]}"',
+                      'too long for its blank, so it was left empty. Shorten it in the case file or write it by hand.')
             return
-        s = str(s)
-        if width:
-            while size > 6 and stringWidth(s, FONT, size) > width:
-                size -= 0.5
-        self.items.append((page, x, top, top + height, s, size, 'left'))
+        lines, size = fitted
+        if len(lines) == 1:
+            drop = 0.0
+        for up, line in enumerate(reversed(lines)):
+            lift = up * size * 1.05 - drop
+            self.items.append((page, x, top - lift, None if bottom is None else bottom - lift, line, size, mode))
 
-    def r(self, page, x, rule_y, s, size=10, width=None):
+    def warn(self, page, field, why):
+        self.warnings.append(f'page {page}, {field}: {why}')
+
+    def text(self, page, x, top, s, size=10, height=LINE, width=None, rows=1):
+        if s not in (None, ''):
+            self._place(page, x, top, top + height, s, size, 'left', width, rows)
+
+    def r(self, page, x, rule_y, s, size=10, width=None, rows=1):
         """Write on a ruled line whose y (top-down) is rule_y."""
-        self.text(page, x, rule_y - 2 - LINE + 0.25 * size, s, size, width=width)
+        self.text(page, x, rule_y - 2 - LINE + 0.25 * size, s, size, width=width, rows=rows)
 
     def lines(self, page, x, rule_ys, s, size=10, width=400, first_width=None, first_x=None):
         """Wrap s across several ruled lines (first line may start further right)."""
@@ -90,7 +110,8 @@ class Sheet:
         if len(rows) > len(rule_ys):
             raise ValueError(f'text too long for {len(rule_ys)} lines on page {page}: {s[:60]}...')
         for i, (row, y) in enumerate(zip(rows, rule_ys)):
-            self.r(page, first_x if (i == 0 and first_x) else x, y, row, size)
+            self.r(page, first_x if (i == 0 and first_x) else x, y, casefile.tag(row, s), size,
+                   width=(first_width or width) if i == 0 else width)
 
     # ---- checkboxes
     def mark(self, page, x0, top, x1=None, bot=None, size=9):
@@ -108,11 +129,11 @@ class Sheet:
         self.items.append((page, x0 + 3.5, top + dy, top + dy + 7, 'X', 6.5, 'cbox'))
 
     # ---- scanned forms
-    def img_text(self, page, box, s, size=8):
+    def img_text(self, page, box, s, size=8, rows=1, drop=0.0, wrap_size=9):
         if s in (None, ''):
             return
         x0, t, x1, b = [v * SCALE for v in box]
-        self.items.append((page, x0 + 1, t, b, str(s), size, 'left'))
+        self._place(page, x0 + 1, t, b, s, size, 'left', x1 - x0 - 1, rows, drop, wrap_size=wrap_size)
 
     def img_mark(self, page, box, size=6):
         x0, t, x1, b = [v * SCALE for v in box]
@@ -122,14 +143,35 @@ class Sheet:
         """Sideways scan: u, line_v in 200 dpi px of the upright view; text sits on the line."""
         if s in (None, ''):
             return
-        s = str(s)
-        if width_px:
-            while size > 5.5 and stringWidth(s, FONT, size) > width_px * SCALE:
-                size -= 0.5
-        self.items.append((page, u * SCALE, (line_v - 4) * SCALE, None, s, size, 'rot'))
+        self._place(page, u * SCALE, (line_v - 4) * SCALE, None, s, size, 'rot',
+                    width_px and width_px * SCALE, smallest=5.5)
 
     def rot_mark(self, page, u, v, size=7):
         self.items.append((page, u * SCALE, v * SCALE, None, 'X', size, 'rotc'))
+
+    # ---- attached sheets
+    def attach_children(self, page, title, children, custody=False):
+        """Everything the JD-3 child blocks ask for, one labelled line each. SSNs are written by hand."""
+        rows = []
+        for c in children:
+            child = c['last'].path.split('.')[0]
+            for key in ('address', 'lives_with', 'relationship', 'public_assistance'):
+                if c.get(key) in (None, ''):
+                    self.warn(page, f'{child}.{key}', 'missing from the case file; the form asks for it, so it is blank '
+                              'on the attached sheet.' + (' That is right only if there is an Address Confidentiality '
+                                                          'Order.' if key == 'address' else ''))
+            assistance = {True: 'Yes', False: 'No'}.get(c.get('public_assistance'), '')
+            rows += [f'Name: {full_name(c)}', f"Date of birth: {c['dob']}        SSN: ____________________",
+                     f"Address: {c.get('address', '')}", f"Lives with: {c.get('lives_with', '')}",
+                     f"Relationship to child: {c.get('relationship', '')}",
+                     f"Child receives public assistance: {assistance}"]
+            if custody:
+                for kind in ('legal', 'physical'):
+                    who = {'joint': f'Joint {kind} custody', 'spouse1': 'To Spouse 1',
+                           'spouse2': 'To Spouse 2'}[c[f'{kind}_custody']]
+                    rows.append(f'{kind.capitalize()} custody: {who}')
+            rows.append('')
+        self.extra_pages.append((title, rows))
 
     # ---- output
     def render(self, reader_pages, out_path):
@@ -165,9 +207,12 @@ class Sheet:
                 buf.seek(0)
                 page.merge_page(PdfReader(buf).pages[0])
         for title, rows in self.extra_pages:
-            writer.add_page(PdfReader(attachment_page(title, rows)).pages[0])
+            for page in PdfReader(attachment_page(title, rows)).pages:
+                writer.add_page(page)
         with open(out_path, 'wb') as fh:
             writer.write(fh)
+        for w in dict.fromkeys(self.warnings):
+            print(f'WARNING - {casefile.form_name(out_path)}, {w}')
 
 
 def attachment_page(title, rows):
@@ -178,8 +223,15 @@ def attachment_page(title, rows):
     c.setFont(FONT, 10)
     y = 696
     for row in rows:
-        c.drawString(72, y, row)
-        y -= 16
+        if y < (190 if row.startswith('Name: ') else 60):      # start a child on a new sheet rather than split it
+            c.showPage()
+            c.setFont(BOLD, 12)
+            c.drawString(72, 720, title + ' (continued)')
+            c.setFont(FONT, 10)
+            y = 696
+        for n, line in enumerate(casefile.wrap(row, FONT, 10, 456)):
+            c.drawString(72 + 12 * (n > 0), y, line)
+            y -= 16
     c.save()
     buf.seek(0)
     return buf
@@ -193,7 +245,8 @@ def extract(src, key):
 
 # =========================================================================== helpers
 def full_name(p):
-    return ' '.join(x for x in (p.get('first'), p.get('middle', ''), p.get('last')) if x).upper()
+    name = ' '.join(x for x in (p.get('first'), p.get('middle', ''), p.get('last')) if x)
+    return casefile.tag(name.upper(), p.get('last'), 'full name')
 
 
 def money(v):
@@ -261,7 +314,8 @@ def address_lines(sp):
         return sp['attorney_address_line1'], sp['attorney_address_line2']
     ap = sp.get('address_parts')
     if ap:
-        return ap['street'].upper(), f"{ap['city']}, {ap.get('state', 'NY')} {ap.get('zip', '')}".upper().strip()
+        line2 = f"{ap['city']}, {ap.get('state', 'NY')} {ap.get('zip', '')}".upper().strip()
+        return ap['street'].upper(), casefile.tag(line2, ap['city'], 'city/state/zip')
     parts = sp['address'].split(', ', 1)
     return parts[0], parts[1] if len(parts) > 1 else ''
 
@@ -321,10 +375,10 @@ def build_jd3(d, r):
     minors, adults = split_children(d)
 
     # p1 caption
-    s.r(1, 96, 100.8, d['county'], 11)
-    s.r(1, 428, 121.4, d['index_no'])
-    s.r(1, 76, 136.0, full_name(s1), 11)
-    s.r(1, 76, 198.0, full_name(s2), 11)
+    s.r(1, 96, 100.8, d['county'], 11, width=253)
+    s.r(1, 428, 121.4, d['index_no'], width=105)
+    s.r(1, 76, 136.0, full_name(s1), 11, width=231, rows=2)
+    s.r(1, 76, 198.0, full_name(s2), 11, width=229, rows=2)
     s.r(1, 132, 239.3, s1.get('residence_state', 'NEW YORK'), width=125)
     s.r(1, 143, 264.5, s1['residence_county'], width=114)
     s.r(1, 143, 297.9, s2['residence_county'], width=114)
@@ -361,7 +415,10 @@ def build_jd3(d, r):
         s.q(3, 126.0, 138.2)
     else:
         s.q(3, 126.0, 158.0)
-        s.q(3, 162.0, 205.4 if d.get('barriers') == 'taken' else 252.8)
+        if d.get('barriers') in ('taken', 'waived'):
+            s.q(3, 162.0, 205.4 if d['barriers'] == 'taken' else 252.8)
+        else:
+            s.warn(3, 'barriers', NO_BARRIERS)
     for pg, sp, ys in ((3, s1, (587.4, 607.2, 626.9, 646.7)), (4, s2, (84.0, 103.8, 123.5, 143.2))):
         for x, y, k in zip((290, 162, 269, 216), ys, ('health_plan', 'health_plan_address',
                                                        'health_plan_id', 'health_plan_admin')):
@@ -374,11 +431,11 @@ def build_jd3(d, r):
             vals = ('0.00', '0.00')
         else:
             vals = (money(rows['spouse1'][k]), money(rows['spouse2'][k]))
-        s.text(4, 356, top, vals[0], 10)
-        s.text(4, 451, top, vals[1], 10)
+        s.text(4, 356, top, vals[0], 10, width=87)
+        s.text(4, 451, top, vals[1], 10, width=87)
     s.text(4, 367, 462.7, money(rows['spouse1']['H']), 10)
     s.text(4, 462, 462.7, money(rows['spouse2']['H']), 10)
-    s.r(4, 163, 499.3, str(len(d['children'])))
+    s.r(4, 163, 499.3, str(len(d['children'])), width=33)
 
     # p4-5 maintenance
     m = d.get('maintenance', {'type': 'none'})
@@ -389,30 +446,30 @@ def build_jd3(d, r):
         g = m.get('guideline', {})
         if g.get('payor'):
             s.b(5, 262.2 if g['payor'] == 'spouse1' else 350.9, 86.8)
-        s.r(5, 368, 112.7, money(g.get('amount')))
-        s.r(5, 240, 275.8, g.get('years_married', ''))
+        s.r(5, 368, 112.7, money(g.get('amount')), width=104)
+        s.r(5, 240, 275.8, g.get('years_married', ''), width=55)
         for x, k in ((144, 'min_years'), (237, 'min_months'), (333, 'max_years'), (425, 'max_months')):
-            s.r(5, x, 291.8, g.get(k, ''))
+            s.r(5, x, 291.8, g.get(k, ''), width=33)
         recipient = other(m['payor'])
         if m['type'] == 'agreement':
             s.q(5, 90.0, 308.6)
-            s.r(5, 259, 339.3, m.get('agreement_date', ''))
+            s.r(5, 259, 339.3, m.get('agreement_date', ''), width=137)
             s.b(5, 125.9 if recipient == 'spouse1' else 213.9, 348.0)
-            s.r(5, 243, 380.0, money(m['amount']))
-            s.r(5, 377, 380.0, m.get('day_of', ''))
+            s.r(5, 243, 380.0, money(m['amount']), width=95)
+            s.r(5, 377, 380.0, m.get('day_of', ''), width=81)
             s.b(5, (126.0, 210.9, 323.5, 413.4)[FREQ[m['frequency']]], 382.7)
             if m['frequency'] == 'other':
-                s.r(5, 129, 409.4, m.get('other_text', ''))
-            s.r(5, 281, 426.9, m.get('duration_years', ''))
-            s.r(5, 373, 426.9, m.get('duration_months', ''))
+                s.r(5, 129, 409.4, m.get('other_text', ''), width=90)
+            s.r(5, 281, 426.9, m.get('duration_years', ''), width=33)
+            s.r(5, 373, 426.9, m.get('duration_months', ''), width=34)
         else:  # in_form
             s.q(5, 90.0, 455.8)
             s.b(5, 125.9 if recipient == 'spouse1' else 214.1, 475.2)
-            s.r(5, 243, 507.2, money(m['amount']))
+            s.r(5, 243, 507.2, money(m['amount']), width=95)
             fx = {'week': (337.5, 496.1), 'two_weeks': (423.1, 496.1), 'month': (126.0, 511.0)}[m['frequency']]
             s.b(5, *fx)
-            s.r(5, 320, 542.8, m.get('start', ''))
-            s.r(5, 129, 556.8, m.get('end', ''))
+            s.r(5, 320, 542.8, m.get('start', ''), width=140)
+            s.r(5, 129, 556.8, m.get('end', ''), width=137)
             pm = {'direct': (242.1, 565.4), 'income_deduction': (371.6, 565.4), 'scu': (180.9, 580.3)}
             if m.get('payment_method') in pm:
                 s.b(5, *pm[m['payment_method']])
@@ -421,7 +478,7 @@ def build_jd3(d, r):
     # p6-7 children under 18 with custody chart
     for ch, (pg, dy, pa) in zip(minors, U18_SLOT):
         s.r(pg, 139, 303.1 + dy, full_name(ch), width=218)
-        s.r(pg, 171, 322.9 + dy, ch['dob'])
+        s.r(pg, 171, 322.9 + dy, ch['dob'], width=187)
         s.r(pg, 150, 362.5 + dy, ch.get('address', ''), width=232)
         s.r(pg, 159, 413.6 + dy, ch.get('lives_with', ''), width=205)
         s.r(pg, 213, 433.3 + dy, ch.get('relationship', ''), width=152)
@@ -430,22 +487,18 @@ def build_jd3(d, r):
         s.q(pg, 400.8, {'joint': 373.3, 'spouse1': 400.9, 'spouse2': 414.7}[ch['physical_custody']] + dy)
     if len(minors) > 3:
         s.q(7, 76.7, 262.4)
-        s.extra_pages.append(('JD-3 Attachment - Additional children under 18', [
-            f"{full_name(c)}  DOB {c['dob']}  legal: {c['legal_custody']}  physical: {c['physical_custody']}"
-            f"  lives with: {c.get('lives_with', '')}  public assistance: {'yes' if c.get('public_assistance') else 'no'}"
-            for c in minors[3:]]))
+        s.attach_children(7, 'JD-3 Attachment - Additional children under 18', minors[3:], custody=True)
     # p7-8 children 18-20
     for ch, (pg, dy) in zip(adults, A18_SLOT):
         s.r(pg, 121, 357.5 + dy, full_name(ch), width=278)
-        s.r(pg, 153, 377.3 + dy, ch['dob'])
+        s.r(pg, 153, 377.3 + dy, ch['dob'], width=127)
         s.r(pg, 82, 411.8 + dy, ch.get('address', ''), width=428)
         s.r(pg, 141, 442.4 + dy, ch.get('lives_with', ''), width=205)
         s.r(pg, 195, 462.1 + dy, ch.get('relationship', ''), width=150)
         s.b(pg, 260.9 if ch.get('public_assistance') else 303.3, 470.7 + dy)
     if len(adults) > 3:
         s.q(8, 81.3, 236.6)
-        s.extra_pages.append(('JD-3 Attachment - Additional children aged 18-20', [
-            f"{full_name(c)}  DOB {c['dob']}  lives with: {c.get('lives_with', '')}" for c in adults[3:]]))
+        s.attach_children(8, 'JD-3 Attachment - Additional children aged 18-20', adults[3:])
 
     # p8 custody + parenting time (only meaningful with children under 18)
     cu = d.get('custody', {})
@@ -453,12 +506,12 @@ def build_jd3(d, r):
         t = cu.get('type')
         if t == 'order':
             s.q(8, 108.0, 310.1)
-            s.r(8, 174, 368.5, cu.get('order_county', ''))
-            s.r(8, 176, 388.1, cu.get('order_docket', ''))
-            s.r(8, 168, 407.8, cu.get('order_date', ''))
+            s.r(8, 174, 368.5, cu.get('order_county', ''), width=226)
+            s.r(8, 176, 388.1, cu.get('order_docket', ''), width=227)
+            s.r(8, 168, 407.8, cu.get('order_date', ''), width=157)
         elif t == 'agreement':
             s.q(8, 108.0, 436.7)
-            s.r(8, 129, 461.4, cu.get('agreement_date', ''))
+            s.r(8, 129, 461.4, cu.get('agreement_date', ''), width=77)
         elif t == 'none':
             s.q(8, 108.0, 517.7)
         if cu.get('parenting_time') == 'attached':
@@ -479,11 +532,11 @@ def build_jd3(d, r):
     if eo:
         s.q(9, 108.0, 502.8)
         s.b(9, *((436.4, 516.3) if eo['payor'] == 'spouse1' else (126.0, 531.0)))
-        s.r(9, 242, 542.1, money(eo['amount']))
+        s.r(9, 242, 542.1, money(eo['amount']), width=81)
         s.b(9, *{'week': (322.9, 531.0), 'two_weeks': (404.9, 531.0), 'month': (126.0, 545.9)}[eo['frequency']])
-        s.r(9, 192, 591.7, eo.get('county', ''))
-        s.r(9, 194, 611.3, eo.get('docket', ''))
-        s.r(9, 186, 630.7, eo.get('date', ''))
+        s.r(9, 192, 591.7, eo.get('county', ''), width=226)
+        s.r(9, 194, 611.3, eo.get('docket', ''), width=227)
+        s.r(9, 186, 630.7, eo.get('date', ''), width=160)
     else:
         s.q(9, 108.0, 674.0)
     return s
@@ -500,7 +553,7 @@ def build_jd3_full(d, r):
         # p10 agreement + amounts
         if cs.get('agreement') == 'separate':
             s.q(10, 126.0, 73.1)
-            s.r(10, 224, 97.8, cs.get('agreement_date', ''))
+            s.r(10, 224, 97.8, cs.get('agreement_date', ''), width=104)
         else:
             s.q(10, 126.0, 140.4)
         if r:
@@ -511,15 +564,15 @@ def build_jd3_full(d, r):
                 s.q(10, 162.0, {'spouse1': 318.9, 'spouse2': 338.8, 'other': 358.5, 'scu': 392.1}[pt])
             if pt == 'other':
                 s.r(10, 409, 369.4, cs.get('paid_to_other_name', ''), width=124)
-            s.r(10, 425, 450.8, money(r['agreed_per_payment']))
+            s.r(10, 425, 450.8, money(r['agreed_per_payment']), width=115)
             s.b(10, *{'week': (162.0, 454.5), 'two_weeks': (246.9, 454.5), 'month': (359.5, 454.5)}[r['frequency']])
-            s.r(10, 336, 486.7, money(r['agreed_annual']))
+            s.r(10, 336, 486.7, money(r['agreed_annual']), width=80)
             if r['over_cap']:
                 s.q(10, 162.0, 549.7)
                 s.b(10, 404.0 if r['over_cap_election'] == 'apply' else 463.9, 549.5)
             else:
                 s.q(10, 162.0, 529.9)
-            s.r(10, 171, 651.1, money(r['presumptive_annual']))
+            s.r(10, 171, 651.1, money(r['presumptive_annual']), width=87)
             # p11 use the Act / deviate
             if r['deviate']:
                 s.q(11, 162.0, 126.6)
@@ -534,8 +587,8 @@ def build_jd3_full(d, r):
             c = cc.get(sp)
             if c:
                 s.q(11, 144.0, qy)
-                s.r(11, 338, pct_y, pct(c.get('pct')))
-                s.r(11, 228, amt_y, money(c.get('amount')))
+                s.r(11, 338, pct_y, pct(c.get('pct')), width=57)
+                s.r(11, 228, amt_y, money(c.get('amount')), width=80)
                 if c.get('frequency') in FREQ:
                     i = FREQ[c['frequency']]
                     s.b(11, (308.1, 389.5, 162.0)[i], fy[i])
@@ -550,23 +603,23 @@ def build_jd3_full(d, r):
             for it, (pg, y, py) in zip(items, slots):
                 s.r(pg, 200, y, it.get('for', ''), width=190)
                 s.r(pg, 493, y, money(it.get('amount')), width=46)
-                s.r(pg, 197, py, pct(it.get('pct')))
+                s.r(pg, 197, py, pct(it.get('pct')), width=37)
         # p12 health insurance
         h = cs.get('health', {})
         if h.get('covered_by'):
             s.q(12, 162.0, {'state': 182.1, 'spouse1': 229.5, 'spouse2': 249.4}[h['covered_by']])
-        s.r(12, 348, 280.9, money(h.get('premium')))
+        s.r(12, 348, 280.9, money(h.get('premium')), width=81)
         if h.get('premium_frequency') in FREQ:
             s.b(12, *[(428.8, 269.8), (162.0, 284.7), (271.1, 284.7)][FREQ[h['premium_frequency']]])
-        s.r(12, 417, 317.3, pct(h.get('spouse1_pct')))
-        s.r(12, 165, 344.9, pct(h.get('spouse2_pct')))
+        s.r(12, 417, 317.3, pct(h.get('spouse1_pct')), width=57)
+        s.r(12, 165, 344.9, pct(h.get('spouse2_pct')), width=57)
         un = h.get('unreimbursed', {})
         if un.get('spouse1_pct') not in (None, '', 0):
             s.q(12, 162.0, 388.2)
-            s.r(12, 405, 399.1, pct(un['spouse1_pct']))
+            s.r(12, 405, 399.1, pct(un['spouse1_pct']), width=57)
         if un.get('spouse2_pct') not in (None, '', 0):
             s.q(12, 162.0, 421.8)
-            s.r(12, 405, 432.7, pct(un['spouse2_pct']))
+            s.r(12, 405, 432.7, pct(un['spouse2_pct']), width=57)
 
     # p12-13 background check (children under 18 only)
     bg = d.get('background', {})
@@ -593,8 +646,8 @@ def build_jd3_full(d, r):
         for sp, qy, y1, y2 in (('spouse1', 353.9, 396.0, 415.5), ('spouse2', 424.8, 467.0, 486.3)):
             if so.get(sp):
                 s.q(13, 108.0, qy)
-                s.r(13, 223, y1, so[sp].get('id', ''))
-                s.r(13, 423, y1, so[sp].get('dob', ''))
+                s.r(13, 223, y1, so[sp].get('id', ''), width=133)
+                s.r(13, 423, y1, so[sp].get('dob', ''), width=116)
                 s.r(13, 255, y2, so[sp].get('names', ''), width=285)
 
     # p13 marital home
@@ -642,24 +695,24 @@ def build_jd3_full(d, r):
     # p15 name change, fees
     if s1.get('former_last_name'):
         s.q(15, 90.0, 204.2)
-        s.r(15, 212, 234.9, s1['former_last_name'])
+        s.r(15, 212, 234.9, s1['former_last_name'], width=320)
     if s2.get('former_last_name'):
         s.q(15, 90.0, 243.8)
-        s.r(15, 212, 274.5, s2['former_last_name'])
+        s.r(15, 212, 274.5, s2['former_last_name'], width=320)
     fees = d.get('fees', 'each_own')
     if fees == 'each_own':
         s.q(15, 90.0, 373.8)
     elif isinstance(fees, dict):
         s.q(15, 90.0, 393.7)
         s.b(15, 224.8 if fees['payor'] == 'spouse1' else 318.3, 393.5)
-        s.r(15, 440, 404.6, money(fees.get('amount')))
+        s.r(15, 440, 404.6, money(fees.get('amount')), width=85)
         s.lines(15, 111, (437.0, 459.6), fees.get('experts', ''), width=422, first_x=170, first_width=365)
 
     # p16-17 printed names only - no dates, no signatures, no notary
-    s.r(16, 225, 176.1, full_name(s1), width=158)
-    s.r(16, 381, 482.8, full_name(s1), 9, width=148)
-    s.r(17, 221, 107.3, full_name(s2), width=241)
-    s.r(17, 385, 335.8, full_name(s2), 9, width=149)
+    s.r(16, 225, 176.1, full_name(s1), width=158, rows=2)
+    s.r(16, 381, 482.8, full_name(s1), 9, width=148, rows=2)
+    s.r(17, 221, 107.3, full_name(s2), width=241, rows=2)
+    s.r(17, 385, 335.8, full_name(s2), 9, width=149, rows=2)
     return s
 
 
@@ -675,12 +728,12 @@ def build_jd4(d, r):
 
     # p1 caption (date / judge / calendar no. are the court's)
     s.text(1, 396, 87.6, d['county'], 10, width=95)
-    s.text(1, 426, 178.7, d['index_no'], 10)
-    s.text(1, 74, 205.2, full_name(s1), 11, width=230)
-    s.text(1, 74, 290.3, full_name(s2), 11, width=230)
+    s.text(1, 426, 178.7, d['index_no'], 10, width=104)
+    s.text(1, 74, 205.2, full_name(s1), 11, width=230, rows=2)
+    s.text(1, 74, 290.3, full_name(s2), 11, width=230, rows=2)
     for sp, top in ((s1, 386.9), (s2, 407.7)):
         s.mark(1, 191.2 if sp['represented'] else 383.1, top)
-    s.text(1, 92, 595.2, d['date_summons_filed'], 10)
+    s.text(1, 92, 595.2, d['date_summons_filed'], 10, width=145)
 
     # p2
     s.text(2, 213, 170.4, s1['address'], 9, width=303)
@@ -698,12 +751,15 @@ def build_jd4(d, r):
         if 'spouse2' in mil:
             s.mark(2, 468.6, 563.1)
     s.text(2, 225, 605.2, d['marriage_date'], 10, width=97)
-    s.text(2, 341, 605.2, d['marriage_place'], 10, width=194)
+    s.text(2, 341, 605.2, d['marriage_place'], 10, width=191)
     s.mark(2, 109.1, 656.3 if d['ceremony'] == 'civil' else 677.0)
 
     # p3 barriers, health plans
     if d['ceremony'] != 'civil':
-        s.mark(3, 145.1, 73.2 if d.get('barriers') == 'taken' else 135.3)
+        if d.get('barriers') in ('taken', 'waived'):
+            s.mark(3, 145.1, 73.2 if d['barriers'] == 'taken' else 135.3)
+        else:
+            s.warn(3, 'barriers', NO_BARRIERS)
     if health_plans_none(d):
         s.mark(3, 91.1, 259.2)
     else:
@@ -722,12 +778,12 @@ def build_jd4(d, r):
         s.mark(4, 91.1, 239.4)
         if m['type'] == 'agreement':
             s.mark(4, 133.8, 260.1)
-            s.text(4, 352, 260.7, m.get('agreement_date', ''), 10)
+            s.text(4, 352, 260.7, m.get('agreement_date', ''), 10, width=111)
         else:
             s.mark(4, 267.3, 239.4)
         s.mark(4, 145.1 if m['payor'] == 'spouse1' else 240.3, 281.7)
         s.mark(4, *((446.2, 281.7) if other(m['payor']) == 'spouse1' else (145.1, 302.3)))
-        s.text(4, 262, 324.5, money(m['amount']), 10)
+        s.text(4, 262, 324.5, money(m['amount']), 10, width=84)
         s.mark(4, *[(350.6, 323.9), (435.1, 323.9), (145.1, 344.6), (238.2, 344.6)][FREQ[m['frequency']]])
         if m['frequency'] == 'other':
             s.text(4, 272, 345.2, m.get('other_text', ''), 9, width=118)
@@ -743,7 +799,7 @@ def build_jd4(d, r):
             f"{full_name(c)}  DOB {c['dob']}  {c.get('address', '')}" for c in kids[6:]]))
     for ch, top in zip(kids, JD4_CHILD_TOPS):
         s.text(5, 120, top, full_name(ch), 10, width=322)
-        s.text(5, 368, top + 20.8, ch['dob'], 10)
+        s.text(5, 368, top + 20.8, ch['dob'], 10, width=118)
         s.text(5, 131, top + 41.4, ch.get('address', ''), 9, width=395)
     bg = d.get('background', {})
     if not bg.get('orders_of_protection') and not bg.get('abuse_neglect'):
@@ -759,15 +815,15 @@ def build_jd4(d, r):
         if cu.get('parenting_time') != 'schedule':
             s.mark(6, 230.9, 238.8)
         s.text(6, 123, 260.1, cu.get('order_county', ''), 10, width=168)
-        s.text(6, 374, 260.1, cu.get('order_date', ''), 10)
-        s.text(6, 205, 280.9, cu.get('order_docket', ''), 10)
+        s.text(6, 374, 260.1, cu.get('order_date', ''), 10, width=118)
+        s.text(6, 205, 280.9, cu.get('order_docket', ''), 10, width=164)
     else:
         s.mark(6, 91.1, 321.7)
         s.mark(6, 169.1, 321.7)
         s.mark(6, 234.3, 321.7)
         if cu.get('type') == 'agreement':
             s.mark(6, 215.2, 342.3)
-            s.text(6, 437, 342.9, cu.get('agreement_date', ''), 10)
+            s.text(6, 437, 342.9, cu.get('agreement_date', ''), 10, width=98)
         else:
             s.mark(6, 384.9, 321.7)
     s.mark(6, *((472.1, 363.1) if cs['custodial_parent'] == 'spouse1' else (111.7, 383.7)))
@@ -775,34 +831,34 @@ def build_jd4(d, r):
     if eo:
         s.mark(6, 91.1, 425.1)
         s.text(6, 110, 446.5, eo.get('county', ''), 10, width=136)
-        s.text(6, 392, 446.5, eo.get('docket', ''), 10)
-        s.text(6, 143, 467.1, eo.get('date', ''), 10)
+        s.text(6, 392, 446.5, eo.get('docket', ''), 10, width=144)
+        s.text(6, 143, 467.1, eo.get('date', ''), 10, width=105)
         s.mark(6, 319.2 if eo['payor'] == 'spouse1' else 414.6, 466.5)
-        s.text(6, 116, 487.9, money(eo['amount']), 10)
+        s.text(6, 116, 487.9, money(eo['amount']), 10, width=85)
         s.mark(6, {'week': 205.8, 'two_weeks': 293.7, 'month': 409.6}[eo['frequency']], 487.3)
     else:
         s.mark(6, 91.1, 549.3)
         if cs.get('agreement') == 'separate':
             s.mark(6, 191.8, 570.1)
-            s.text(6, 364, 570.7, cs.get('agreement_date', ''), 10)
+            s.text(6, 364, 570.7, cs.get('agreement_date', ''), 10, width=118)
         else:
             s.mark(6, 313.0, 549.3)
 
     if r and not eo:
         # p7 CSSA derivation
-        s.text(7, 433, 262.6, money(r['adjusted']['spouse1']), 10)
-        s.text(7, 433, 284.1, money(r['adjusted']['spouse2']), 10)
-        s.text(7, 425, 305.6, money(r['combined']), 10)
+        s.text(7, 433, 262.6, money(r['adjusted']['spouse1']), 10, width=92)
+        s.text(7, 433, 284.1, money(r['adjusted']['spouse2']), 10, width=92)
+        s.text(7, 425, 305.6, money(r['combined']), 10, width=92)
         s.q(7, 216.1, (347.8, 368.4, 389.1, 409.8, 430.6)[min(r['n_children'], 5) - 1])
-        s.text(7, 206, 472.8, money(r['combined_obligation']), 10)
-        s.text(7, 200, 515.0, f"{r['share_pct']['spouse1']:.2f}", 10)
-        s.text(7, 437, 515.0, f"{r['share_pct']['spouse2']:.2f}", 10)
-        s.text(7, 470, 557.2, money(r['ncp_capped']), 10)
-        s.text(7, 273, 640.1, money(r['presumptive_per_payment']), 10)
+        s.text(7, 206, 472.8, money(r['combined_obligation']), 10, width=85)
+        s.text(7, 200, 515.0, f"{r['share_pct']['spouse1']:.2f}", 10, width=45)
+        s.text(7, 437, 515.0, f"{r['share_pct']['spouse2']:.2f}", 10, width=44)
+        s.text(7, 470, 557.2, money(r['ncp_capped']), 10, width=52)
+        s.text(7, 273, 640.1, money(r['presumptive_per_payment']), 10, width=126)
         s.mark(7, *[(406.8, 639.5), (163.1, 660.1), (275.7, 660.1)][FREQ[r['frequency']]])
         if r['over_cap']:
             s.mark(7, 322.0 if r['over_cap_election'] == 'apply' else 377.8, 680.9)
-            s.text(8, 398, 94.5, money(r['ncp_over_cap']), 10)
+            s.text(8, 398, 94.5, money(r['ncp_over_cap']), 10, width=66)
         # p8 meets / deviates, agreed amount, payee, public assistance
         if r['deviate']:
             s.mark(8, 163.1, 156.0)
@@ -813,7 +869,7 @@ def build_jd4(d, r):
         else:
             s.mark(8, 163.1, 135.3)
         s.mark(8, 214.5 if r['non_custodial'] == 'spouse1' else 306.4, 384.5)
-        s.text(8, 134, 405.9, money(r['agreed_per_payment']), 10)
+        s.text(8, 134, 405.9, money(r['agreed_per_payment']), 10, width=99)
         s.mark(8, (237.3, 321.8, 437.6)[FREQ[r['frequency']]], 405.3)
     pt = cs.get('paid_to')
     if pt:
@@ -847,7 +903,7 @@ def build_jd4(d, r):
         s.mark(12, 91.1, 498.9)
         s.mark(12, 127.1 if m['payor'] == 'spouse1' else 222.3, 520.5)
         s.mark(12, *((421.8, 520.5) if other(m['payor']) == 'spouse1' else (127.1, 541.1)))
-        s.text(12, 243, 563.4, money(m['amount']), 10)
+        s.text(12, 243, 563.4, money(m['amount']), 10, width=78)
         s.mark(12, *[(326.0, 562.8), (410.5, 562.8), (127.1, 583.4), (217.0, 583.4)][FREQ[m['frequency']]])
         if m['frequency'] == 'other':
             s.text(12, 272, 584.0, m.get('other_text', ''), 9, width=118)
@@ -857,7 +913,7 @@ def build_jd4(d, r):
         if cu.get('type') == 'order':
             s.mark(13, 91.1, 73.2)
             s.text(13, 408, 73.8, cu.get('order_county', ''), 10, width=125)
-            s.text(13, 237, 94.5, cu.get('order_docket', ''), 10)
+            s.text(13, 237, 94.5, cu.get('order_docket', ''), 10, width=132)
         else:
             s.mark(13, 91.1, 135.3)
             lc = uniform([c['legal_custody'] for c in minors])
@@ -877,11 +933,11 @@ def build_jd4(d, r):
     if eo:
         s.mark(13, 91.1, 487.3)
         s.text(13, 110, 508.5, eo.get('county', ''), 10, width=163)
-        s.text(13, 408, 508.5, eo.get('docket', ''), 10)
+        s.text(13, 408, 508.5, eo.get('docket', ''), 10, width=131)
     elif r:
         s.mark(13, 91.1, 570.1)
         s.mark(13, 127.1 if r['non_custodial'] == 'spouse1' else 218.9, 591.6)
-        s.text(13, 436, 592.2, money(r['agreed_per_payment']), 10)
+        s.text(13, 436, 592.2, money(r['agreed_per_payment']), 10, width=98)
         s.mark(13, (127.1, 211.6, 327.4)[FREQ[r['frequency']]], 612.2)
         if pt:
             s.mark(13, *{'spouse1': (272.0, 654.5), 'spouse2': (418.5, 654.5), 'other': (144.4, 675.2),
@@ -896,8 +952,8 @@ def build_jd4(d, r):
             c = cc.get(sp)
             if c:
                 s.mark(14, 127.1, top)
-                s.text(14, 319, top + 0.6, pct(c.get('pct')), 10)
-                s.text(14, 165, top + 21.4, money(c.get('amount')), 10)
+                s.text(14, 319, top + 0.6, pct(c.get('pct')), 10, width=44)
+                s.text(14, 165, top + 21.4, money(c.get('amount')), 10, width=79)
                 if c.get('frequency') in FREQ:
                     s.mark(14, (248.6, 333.1, 449.0)[FREQ[c['frequency']]], top + 20.8)
         edu = cs.get('education', {})
@@ -908,24 +964,24 @@ def build_jd4(d, r):
                 s.mark(14, 127.1, top)
             for it, (y, py) in zip(items, rows):
                 s.text(14, 172, y, it.get('for', ''), 9, width=210)
-                s.text(14, 486, y, money(it.get('amount')), 9, width=48)
-                s.text(14, 169, py, pct(it.get('pct')), 10)
+                s.text(14, 486, y, money(it.get('amount')), 9, width=44)
+                s.text(14, 169, py, pct(it.get('pct')), 10, width=38)
         h = cs.get('health', {})
         if h.get('covered_by'):
             s.mark(14, 163.1, {'state': 599.6, 'spouse1': 641.0, 'spouse2': 661.8}[h['covered_by']])
-        s.text(14, 329, 683.9, money(h.get('premium')), 10)
+        s.text(14, 329, 683.9, money(h.get('premium')), 10, width=79)
         if h.get('premium_frequency') in FREQ:
             s.mark(14, *[(415.9, 683.3), (145.1, 703.9), (260.9, 703.9)][FREQ[h['premium_frequency']]])
         # p15
-        s.text(15, 243, 74.7, pct(h.get('spouse1_pct')), 10)
-        s.text(15, 243, 95.3, pct(h.get('spouse2_pct')), 10)
+        s.text(15, 243, 74.7, pct(h.get('spouse1_pct')), 10, width=58)
+        s.text(15, 243, 95.3, pct(h.get('spouse2_pct')), 10, width=58)
         un = h.get('unreimbursed', {})
         if un.get('spouse1_pct') not in (None, '', 0):
             s.mark(15, 145.1, 304.1)
-            s.text(15, 386, 304.7, pct(un['spouse1_pct']), 10)
+            s.text(15, 386, 304.7, pct(un['spouse1_pct']), 10, width=51)
         if un.get('spouse2_pct') not in (None, '', 0):
             s.mark(15, 145.1, 324.9)
-            s.text(15, 386, 325.5, pct(un['spouse2_pct']), 10)
+            s.text(15, 386, 325.5, pct(un['spouse2_pct']), 10, width=51)
         if r:
             s.mark(15, 109.1, 490.5 if r['deviate'] else 428.4)
         if h.get('qmcso'):
@@ -957,7 +1013,7 @@ def build_jd4(d, r):
     if sa:
         s.mark(16, 91.1, 445.9)
         s.mark(16, 358.8, 466.5)
-        s.text(16, 110, 467.1, sa.get('day', ''), 10)
+        s.text(16, 110, 467.1, sa.get('day', ''), 10, width=78)
         s.text(16, 233, 467.1, sa.get('month_year', ''), 10, width=116)
     else:
         s.mark(16, 91.1, 404.5)
@@ -966,10 +1022,10 @@ def build_jd4(d, r):
     s.mark(17, 91.1 if d['serves_judgment'] == 'spouse1' else 176.3, 611.5)
     if s1.get('former_last_name'):
         s.mark(18, 91.1, 73.2)
-        s.text(18, 385, 73.8, s1['former_last_name'], 10)
+        s.text(18, 385, 73.8, s1['former_last_name'], 10, width=151)
     if s2.get('former_last_name'):
         s.mark(18, 91.1, 93.9)
-        s.text(18, 385, 94.5, s2['former_last_name'], 10)
+        s.text(18, 385, 94.5, s2['former_last_name'], 10, width=151)
     return s
 
 
@@ -986,17 +1042,17 @@ JD2_RELIEF = {
 def build_jd2(d, r=None):
     s = Sheet()
     s1, s2 = d['spouse1'], d['spouse2']
-    s.text(1, 428, 76.7, d['index_no'], 10)
-    s.text(1, 150, 90.5, d['county'], 11)
-    s.text(1, 472, 96.5, d['date_summons_filed'], 9)
-    s.text(1, 368, 130.1, d['county'], 9)
-    s.text(1, 74, 135.2, full_name(s1), 11)
-    s.text(1, 74, 197.2, full_name(s2), 11)
-    s.text(1, 76, 556.5, d['county'], 10)
+    s.text(1, 428, 76.7, d['index_no'], 10, width=103)
+    s.text(1, 150, 90.5, d['county'], 11, width=196)
+    s.text(1, 472, 96.5, d['date_summons_filed'], 9, width=57)
+    s.text(1, 368, 130.1, d['county'], 9, width=71)
+    s.text(1, 74, 135.2, full_name(s1), 11, width=231, rows=2)
+    s.text(1, 74, 197.2, full_name(s2), 11, width=231, rows=2)
+    s.text(1, 76, 556.5, d['county'], 10, width=129)
     for top, sp in ((584.1, s1), (597.9, s2)):
         if sp['residence_county'].strip().upper() == d['county'].strip().upper():
             s.mark(1, 90, top, x1=101, bot=top + 12)
-            s.text(1, 279, top, sp['address'], 9, width=290)
+            s.text(1, 279, top, sp['address'], 9, width=257)
     for key in d.get('ancillary_relief', []):
         top = JD2_RELIEF[key]
         s.mark(2, 90, top, x1=101, bot=top + 12)
@@ -1004,11 +1060,11 @@ def build_jd2(d, r=None):
                                      (s2, 604.3, 619.2, 636.4, 664.0, 679.8, 695.6)):
         top = b if sp['represented'] else a
         s.mark(2, 360, top, x1=367, bot=top + 12, size=8)
-        s.text(2, 432, ph, sp['attorney_phone'] if sp['represented'] else sp['phone'], 9)
-        s.text(2, 362, nm, sp['attorney_name'] if sp['represented'] else full_name(sp), 9)
+        s.text(2, 432, ph, sp['attorney_phone'] if sp['represented'] else sp['phone'], 9, width=106)
+        s.text(2, 362, nm, sp['attorney_name'] if sp['represented'] else full_name(sp), 9, width=171)
         a1, a2 = address_lines(sp)
-        s.text(2, 362, l1, a1, 9, width=190)
-        s.text(2, 362, l2, a2, 9, width=190)
+        s.text(2, 362, l1, a1, 9, width=171)
+        s.text(2, 362, l2, a2, 9, width=171)
     return s
 
 
@@ -1016,19 +1072,19 @@ def build_noi(d, r=None):
     s = Sheet()
     s1, s2 = d['spouse1'], d['spouse2']
     s.img_text(1, [560, 566, 765, 592], d['county'], 11)
-    s.img_text(1, [360, 655, 950, 686], full_name(s1), 11)
-    s.img_text(1, [360, 855, 950, 886], full_name(s2), 11)
-    s.img_text(1, [1275, 655, 1660, 686], d['index_no'], 11)
-    filed = {'plaintiff': [688, 1065, 705, 1086], 'plaintiff_attorney': [803, 1065, 820, 1086],
-             'defendant': [1042, 1065, 1059, 1086]}
+    s.img_text(1, [360, 655, 950, 686], full_name(s1), 11, rows=2)
+    s.img_text(1, [360, 855, 950, 886], full_name(s2), 11, rows=2)
+    s.img_text(1, [1292, 663, 1700, 694], d['index_no'], 11)
+    filed = {'plaintiff': [550, 1065, 570, 1086], 'plaintiff_attorney': [803, 1065, 820, 1086],
+             'defendant': [1173, 1065, 1193, 1086], 'defendant_attorney': [550, 1101, 570, 1122]}
     s.img_mark(1, filed[d['note_of_issue_filed_by']], 6.5)
-    s.img_text(1, [1180, 1150, 1700, 1180], d['date_summons_filed'], 10)
-    s.img_text(1, [1200, 1225, 1700, 1255], d['date_summons_served'], 10)
-    joined = {'waiver': [1000, 1298, 1018, 1319], 'default': [1180, 1298, 1198, 1319]}
+    s.img_text(1, [752, 1166, 1095, 1196], d['date_summons_filed'], 10)
+    s.img_text(1, [790, 1233, 1100, 1263], d['date_summons_served'], 10)
+    joined = {'waiver': [1000, 1298, 1018, 1319], 'default': [1229, 1298, 1248, 1319]}
     s.img_mark(1, joined[d['issue_joined']], 6.5)
-    for sp, dy in ((s1, 0), (s2, 261)):
-        s.img_mark(1, [615, 1529 + dy, 634, 1551 + dy] if sp['represented'] else [356, 1529 + dy, 374, 1551 + dy], 6.5)
-        who = sp['attorney_name'] + ', ESQ.' if sp['represented'] else full_name(sp)
+    for sp, dy, atty_x in ((s1, 0, 615), (s2, 261, 641)):
+        s.img_mark(1, [atty_x, 1529 + dy, atty_x + 19, 1551 + dy] if sp['represented'] else [356, 1529 + dy, 374, 1551 + dy], 6.5)
+        who = casefile.tag(sp['attorney_name'] + ', ESQ.', sp['attorney_name']) if sp['represented'] else full_name(sp)
         s.img_text(1, [700, 1562 + dy, 1500, 1590 + dy], who, 10)
         if sp['represented']:
             l1, l2 = sp['attorney_address_line1'], sp['attorney_address_line2']
@@ -1038,8 +1094,8 @@ def build_noi(d, r=None):
         s.img_text(1, [358, 1594 + dy, 1200, 1620 + dy], l1, 10)
         s.img_text(1, [358, 1622 + dy, 1200, 1648 + dy], l2, 10)
         s.img_text(1, [538, 1662 + dy, 1000, 1690 + dy], sp['attorney_phone'] if sp['represented'] else sp['phone'], 10)
-        if dy == 0:
-            s.img_text(1, [538, 1690, 1000, 1718], sp.get('attorney_fax', ''), 10)
+        if sp['represented']:
+            s.img_text(1, [538, 1690 + dy, 1000, 1718 + dy], sp.get('attorney_fax', ''), 10)
     return s
 
 
@@ -1051,10 +1107,9 @@ DOH_EDU = dict(zip(range(18), (990, 1022, 1054, 1086, 1118, 1150, 1182, 1215, 12
 def build_doh(d, r=None):
     s = Sheet()
     for sp, dy in ((d['spouse1'], 0), (d['spouse2'], 296)):
-        s.img_text(1, [380, 352 + dy, 592, 378 + dy], sp['first'].upper(), 9)
-        s.img_text(1, [600, 352 + dy, 812, 378 + dy], sp.get('middle', '').upper(), 9)
-        s.img_text(1, [820, 352 + dy, 982, 378 + dy], sp['last'].upper(), 9)
-        s.img_text(1, [995, 352 + dy, 1250, 378 + dy], sp.get('birth_name', '').upper(), 9)
+        for x0, x1, name in ((380, 592, sp['first']), (600, 812, sp.get('middle', '')), (820, 982, sp['last']),
+                             (995, 1250, sp.get('birth_name', ''))):
+            s.img_text(1, [x0, 352 + dy, x1, 378 + dy], name.upper(), 9, rows=2, drop=4.5 if dy else 3.6, wrap_size=6.5)
         s.img_text(1, [212, 438 + dy, 252, 470 + dy], sp['dob_month'], 9)
         s.img_text(1, [260, 438 + dy, 306, 470 + dy], sp['dob_day'], 9)
         s.img_text(1, [316, 438 + dy, 406, 470 + dy], sp['dob_year'], 9)
@@ -1063,10 +1118,12 @@ def build_doh(d, r=None):
         s.img_text(1, [768, 436 + dy, 982, 470 + dy], sp['residence_state'], 9)
         s.img_text(1, [1000, 436 + dy, 1222, 470 + dy], sp['residence_county'], 9)
         loc_y = {'CITY': 419, 'TOWN': 439, 'VILLAGE': 460}[sp['locality_type']]
+        loc_y += 5 if dy else 0               # the lower block's boxes sit slightly lower on the scan
         s.img_mark(1, [1250, loc_y + dy, 1267, loc_y + 14 + dy])
-        s.img_text(1, [1332, loc_y + 1 + dy, 1670, loc_y + 19 + dy], sp['locality_name'], 8)
+        s.img_text(1, [1346 if sp['locality_type'] == 'VILLAGE' else 1332, loc_y + 1 + dy, 1670, loc_y + 19 + dy], sp['locality_name'], 8)
         s.img_text(1, [214, 506 + dy, 982, 542 + dy], sp['address_short'], 9)
-        yn = [1032, 526 + dy, 1055, 547 + dy] if sp['within_limits'] == 'YES' else [1110, 526 + dy, 1133, 547 + dy]
+        yn = (1032, 1055) if sp['within_limits'] == 'YES' else (1110, 1133)
+        yn = [yn[0], 526 + dy + (7 if dy else 0), yn[1], 547 + dy + (7 if dy else 0)]
         s.img_mark(1, yn)
         s.img_text(1, [1358, 524 + dy, 1670, 546 + dy], sp.get('if_no_town', ''), 8)
         s.img_text(1, [240, 574 + dy + (10 if dy else 0), 940, 606 + dy + (10 if dy else 0)],
@@ -1097,56 +1154,86 @@ def build_doh(d, r=None):
             ex = DOH_EDU[int(sp['education_box'])]
             s.img_mark(1, [ex, 1508 + dy + (2 if dy else 0), ex + 23, 1531 + dy + (2 if dy else 0)])
 
-    s.img_text(1, [178, 1782, 642, 1810], full_name(d['spouse1']), 9)
+    s.img_text(1, [178, 1782, 642, 1810], full_name(d['spouse1']), 9, rows=2, drop=7.0)
     s.img_text(1, [656, 1782, 1146, 1810], d['decree_granted_to'], 9)
     s.img_text(1, [1162, 1782, 1666, 1810], d['legal_grounds'], 8)
     s.img_text(1, [250, 1872, 1150, 1902], d.get('preparer_name', ''), 10)
     return s
 
 
+def rji_date(s, top, text):
+    """Month, day and year between the printed slashes: ____/____/________"""
+    if not text:
+        return
+    parts = casefile.split_date(text)
+    if parts:
+        for x, part in zip((394, 417, 440), parts):
+            s.text(1, x, top, part, 7, height=9)
+    else:
+        s.warn(1, getattr(text, 'path', 'date'), 'not a MM/DD/YYYY date, so the date blank was left empty.')
+
+
+def rji_address(s, base, line1, line2=''):
+    """Street / City / State / Zip boxes, from one address line or an attorney's two lines."""
+    parts = casefile.split_address(line2 or line1)
+    if parts and not line2 and not parts[0]:
+        parts = None                      # no comma between street and city: do not guess where one ends
+    if not parts:
+        if line1 or line2:
+            s.warn(1, getattr(line2 or line1, 'path', 'address'), 'could not be split into Street / City / State / Zip '
+                   '(expected "Street, City, State 12345"). Finish the address boxes by hand.')
+        s.text(1, 181, 436.1 + base, line1, 8, height=7.5, width=171)
+        return
+    street, city, state, zip_code = parts
+    if line2:
+        street = casefile.tag(', '.join(x for x in (line1, street) if x), line1)
+    for x, width, value in ((181, 171, street), (359, 97, city), (464, 45, state), (517, 46, zip_code)):
+        s.text(1, x, 436.1 + base, value, 8, height=7.5, width=width)
+
+
 def build_rji(d, r=None):
     s = Sheet()
     s1, s2 = d['spouse1'], d['spouse2']
     minors, _ = split_children(d)
-    s.text(1, 176, 66.2, 'SUPREME', 8, height=10)
-    s.text(1, 336, 66.2, d['county'], 8, height=10)
-    s.text(1, 180, 85.2, d['index_no'], 8, height=10)
-    s.text(1, 25, 128, full_name(s1), 9, height=10)
-    s.text(1, 25, 178, full_name(s2), 9, height=10)
+    s.text(1, 176, 66.2, 'SUPREME', 8, height=10, width=71)
+    s.text(1, 336, 66.2, d['county'], 8, height=10, width=72)
+    s.text(1, 180, 85.2, d['index_no'], 8, height=10, width=72)
+    s.text(1, 25, 128, full_name(s1), 9, height=10, width=420, rows=2)
+    s.text(1, 25, 178, full_name(s2), 9, height=10, width=420, rows=2)
 
     def yes_no(flag, top):
         s.mark(1, 263 if flag else 292, top, x1=271 if flag else 300, bot=top + 8, size=6)
     yes_no(bool(d['date_summons_filed']), 228.3)
-    s.text(1, 390, 228.3, d['date_summons_filed'], 7, height=9)
+    rji_date(s, 228.3, d['date_summons_filed'])
     yes_no(bool(d['date_summons_served']), 240.7)
-    s.text(1, 390, 241.6, d['date_summons_served'], 7, height=9)
+    rji_date(s, 241.6, d['date_summons_served'])
     yes_no(bool(minors), 253.2)                           # children under 18 -> attach UCS-840M
     s.mark(1, 18, 282.2, x1=27, bot=292.2, size=6)        # Note of Issue
     PB = 7.5     # party-block underscores: underscore baseline is top+6.0, so write at top+5.5
     for base, sp in ((0.0, s1), (93.0, s2)):
         if not sp['represented']:
             s.mark(1, 19, 423.1 + base, x1=29, bot=435.1 + base, size=6)
-        s.text(1, 41, 413.0 + base, sp['last'].upper(), 8, height=PB)
-        s.text(1, 41, 436.1 + base, sp['first'].upper(), 8, height=PB)
-        s.text(1, 41, 459.4 + base, sp.get('middle', '').upper(), 8, height=PB)
+        s.text(1, 41, 413.0 + base, sp['last'].upper(), 8, height=PB, width=129)
+        s.text(1, 41, 436.1 + base, sp['first'].upper(), 8, height=PB, width=129)
+        s.text(1, 41, 459.4 + base, sp.get('middle', '').upper(), 8, height=PB, width=85)
         if sp['represented']:
             a = sp['attorney_name'].split()
-            s.text(1, 181, 389.7 + base, ' '.join(a[:-1]), 8, height=PB)
-            s.text(1, 376, 389.7 + base, a[-1] if a else '', 8, height=PB)
-            s.text(1, 181, 436.1 + base, sp['attorney_address_line1'], 8, height=PB)
-            s.text(1, 181, 459.4 + base, sp['attorney_phone'], 8, height=PB)
+            s.text(1, 181, 389.7 + base, casefile.tag(' '.join(a[:-1]), sp['attorney_name']), 8, height=PB, width=185)
+            s.text(1, 376, 389.7 + base, a[-1] if a else '', 8, height=PB, width=186)
+            rji_address(s, base, sp['attorney_address_line1'], sp['attorney_address_line2'])
+            s.text(1, 181, 459.4 + base, sp['attorney_phone'], 8, height=PB, width=169)
         else:
             ap = sp.get('address_parts')
             if ap:
                 s.text(1, 181, 436.1 + base, ap.get('street', '').upper(), 8, height=PB, width=172)
-                s.text(1, 359, 436.1 + base, ap.get('city', '').upper(), 8, height=PB, width=100)
-                s.text(1, 464, 436.1 + base, ap.get('state', '').upper(), 8, height=PB, width=48)
-                s.text(1, 517, 436.1 + base, ap.get('zip', ''), 8, height=PB, width=50)
+                s.text(1, 359, 436.1 + base, ap.get('city', '').upper(), 8, height=PB, width=97)
+                s.text(1, 464, 436.1 + base, ap.get('state', '').upper(), 8, height=PB, width=45)
+                s.text(1, 517, 436.1 + base, ap.get('zip', ''), 8, height=PB, width=46)
             else:
-                s.text(1, 181, 436.1 + base, sp['address'], 8, height=PB, width=170)
+                rji_address(s, base, sp['address'])
             s.text(1, 181, 459.4 + base, sp['phone'], 8, height=PB)
     s.mark(1, 567, 523.8, x1=577, bot=534.9, size=6)      # issue joined: NO
-    s.text(1, 320, 731.0, d.get('preparer_name', ''), 9, height=10)
+    s.text(1, 320, 731.0, d.get('preparer_name', ''), 9, height=10, width=270)
     return s
 
 
@@ -1208,15 +1295,15 @@ def build_ucs111(d, r):
     t = lambda x, top, v, size=10, width=None: s.text(1, x, top, v, size, height=10.3, width=width)
     x_left = lambda x, top: s.mark(1, x - 9, top + 1.5, x1=x - 2, bot=top + 8.5, size=7)
     t(110, 154.1, d['county'], width=125)
-    t(111, 178.8, d['index_no'])
-    t(74, 224.8, d['date_summons_filed'])
-    t(74, 316.8, str(len(d['children'])))
+    t(111, 178.8, d['index_no'], width=87)
+    t(74, 224.8, d['date_summons_filed'], width=163)
+    t(74, 316.8, str(len(d['children'])), width=163)
     if r:
-        t(117, 362.8, money(r['adjusted']['spouse1']), 9)
-        t(219, 362.8, money(r['adjusted']['spouse2']), 9)
+        t(117, 362.8, money(r['adjusted']['spouse1']), 9, width=43)
+        t(219, 362.8, money(r['adjusted']['spouse2']), 9, width=50)
         pays1 = r['non_custodial'] == 'spouse1'
-        t(79, 431.8, money(r['agreed_annual']) if pays1 else '0', 10)
-        t(174, 431.8, money(r['agreed_annual']) if not pays1 else '0', 10)
+        t(79, 431.8, money(r['agreed_annual']) if pays1 else '0', 10, width=63)
+        t(174, 431.8, money(r['agreed_annual']) if not pays1 else '0', 10, width=63)
         x_left(86, 650.4) if r['deviate'] else x_left(198, 650.4)
         if r['deviate']:
             x_left(342, 408.9)
@@ -1250,54 +1337,54 @@ def build_ucs111(d, r):
     else:
         x_left(396 if m['payor'] == 'spouse1' else 464, 535.4)
         if m['frequency'] in cssa.PER_YEAR:
-            t(330, 581.4, money(float(m['amount']) * cssa.PER_YEAR[m['frequency']]))
+            t(330, 581.4, money(float(m['amount']) * cssa.PER_YEAR[m['frequency']]), width=119)
     pa = d.get('property_allocation', {})
-    t(326, 650.4, pct(pa.get('plaintiff_pct')))
-    t(448, 650.4, pct(pa.get('defendant_pct')))
+    t(326, 650.4, pct(pa.get('plaintiff_pct')), width=43)
+    t(448, 650.4, pct(pa.get('defendant_pct')), width=43)
     return s
 
 
 def build_notify(d, r=None):
     s = Sheet()
-    s.text(1, 260, 106.0, d['county'], 10)
-    s.text(1, 110, 170.4, full_name(d['spouse1']), 10, width=196)
-    s.text(1, 337, 170.4, full_name(d['spouse2']), 10, width=196)
-    s.text(1, 133, 207.2, d['index_no'], 10)
+    s.text(1, 260, 106.0, d['county'], 10, width=223)
+    s.text(1, 110, 170.4, full_name(d['spouse1']), 10, width=196, rows=2)
+    s.text(1, 337, 170.4, full_name(d['spouse2']), 10, width=196, rows=2)
+    s.text(1, 133, 207.2, d['index_no'], 10, width=151)
     return s
 
 
 def build_entry(d, r=None):
     s = Sheet()
     s1, s2 = d['spouse1'], d['spouse2']
-    s.text(1, 150, 90.5, d['county'], 11)
-    s.text(1, 427, 111.1, d['index_no'], 10)
-    s.text(1, 74, 124.9, full_name(s1), 11)
-    s.text(1, 74, 187.0, full_name(s2), 11)
-    s.text(1, 391, 271.4, d['county'], 10)
+    s.text(1, 150, 90.5, d['county'], 11, width=196)
+    s.text(1, 427, 111.1, d['index_no'], 10, width=104)
+    s.text(1, 74, 124.9, full_name(s1), 11, width=232, rows=2)
+    s.text(1, 74, 187.0, full_name(s2), 11, width=232, rows=2)
+    s.text(1, 391, 271.4, d['county'], 10, width=144)
     server = d['serves_judgment']
     srv, oth = d[server], d[other(server)]
     top = 423.2 if server == 'spouse1' else 438.1
     s.b(1, 420.0 if srv['represented'] else 324.0, top, dy=-3.3)
-    s.text(1, 326, 465.4, srv['attorney_name'] if srv['represented'] else full_name(srv), 9)
+    s.text(1, 326, 465.4, srv['attorney_name'] if srv['represented'] else full_name(srv), 9, width=212)
     a1, a2 = address_lines(srv)
-    s.text(1, 326, 481.2, a1, 9, width=240)
-    s.text(1, 326, 497.0, a2, 9, width=240)
+    s.text(1, 326, 481.2, a1, 9, width=212)
+    s.text(1, 326, 497.0, a2, 9, width=212)
     top = 530.3 if other(server) == 'spouse1' else 545.2
     s.b(1, 168.0 if oth['represented'] else 72.0, top, dy=-3.3)
-    s.text(1, 74, 577.2, oth['attorney_name'] if oth['represented'] else full_name(oth), 9)
+    s.text(1, 74, 577.2, oth['attorney_name'] if oth['represented'] else full_name(oth), 9, width=212)
     a1, a2 = address_lines(oth)
-    s.text(1, 74, 593.0, a1, 9, width=240)
-    s.text(1, 74, 608.9, a2, 9, width=240)
+    s.text(1, 74, 593.0, a1, 9, width=212)
+    s.text(1, 74, 608.9, a2, 9, width=212)
     return s
 
 
 def build_aff_judgment(d, r=None):
     s = Sheet()
-    s.text(1, 148, 64.3, d['county'], 11)
-    s.text(1, 412, 77.7, d['index_no'], 10)
-    s.text(1, 108, 105.3, full_name(d['spouse1']), 10)
-    s.text(1, 108, 215.5, full_name(d['spouse2']), 10)
-    s.text(1, 145, 298.4, d['county'], 10)
+    s.text(1, 148, 64.3, d['county'], 11, width=164)
+    s.text(1, 412, 77.7, d['index_no'], 10, width=128)
+    s.text(1, 108, 105.3, full_name(d['spouse1']), 10, width=142, rows=2)
+    s.text(1, 108, 215.5, full_name(d['spouse2']), 10, width=142, rows=2)
+    s.text(1, 145, 298.4, d['county'], 10, width=109)
     return s
 
 
@@ -1332,8 +1419,11 @@ def attorney_notices(d, r, wanted, today=None, out=None):
             f'JD-4 page 7, low-income rule. The pro rata share line prints {usd(capped)} a year, the share before the '
             'low-income rule. The form\'s next sentence calls that figure "the presumptive amount of child support". '
             f'The line below it prints {each}, worked out from the {year} that results after the rule in DRL '
-            '240(1-b)(d). The two lines contradict each other as printed. An attorney must decide how to correct page 7 '
-            'before filing.')
+            '240(1-b)(d). The second figure is the presumptive amount: that paragraph sets the basic child support '
+            f'obligation "notwithstanding" the pro rata calculation, and {WORKSHEET} Section IV, calls it the "Basic '
+            'Child Support Obligation Adjusted for low income". Suggested correction for the attorney to approve: on the '
+            'pro rata share line, strike the sentence "This is the presumptive amount of child support to be paid by the '
+            'non-custodial parent", and leave both figures as printed.')
     if low:
         basis = _low_income_basis_notice(r, usd, jd3, jd4, ucs)
         out.append(_add_on_notice(d['child_support'], r, usd, jd3, jd4, ucs, basis))
@@ -1506,7 +1596,7 @@ def main():
 
     if len(PdfReader(a.packet).pages) != 51:
         raise SystemExit('packet does not have 51 pages - re-verify PAGES against this revision first')
-    d = json.load(open(a.case))
+    d = casefile.load_case(a.case)
     if not d.get('children'):
         raise SystemExit('no children under 21 - use the ny-joint-divorce-no-children skill instead')
     wanted = [j[0] for j in JOBS] if a.forms == 'all' else [k.strip() for k in a.forms.split(',')]

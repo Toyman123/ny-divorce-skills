@@ -11,7 +11,7 @@ Ask for all of this in one message. Do not ask for Social Security numbers.
 6. Phone
 7. Represented by an attorney? If yes: name, firm address, phone, fax
 8. On public assistance? (yes/no)
-9. Race, number of this marriage (first/second/etc.), how any prior marriages ended (death / divorce / none), highest grade completed
+9. Number of this marriage (first/second/etc.), how any prior marriages ended (death / divorce / none), highest grade completed
 
 ## Case
 10. County where filing

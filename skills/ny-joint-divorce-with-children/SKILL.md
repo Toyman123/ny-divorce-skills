@@ -13,6 +13,17 @@ overlay, not an annotation, so it prints and flattens correctly for court filing
 marriage under 21. If there are none, stop - that case needs the "With No
 Children" packet (JD-5/JD-6), which is a separate skill.
 
+## Requirements
+
+Python 3 with `pypdf` 4.2 or newer and `reportlab` 4 or newer:
+
+```bash
+python -m pip install --upgrade "pypdf>=4.2" "reportlab>=4"
+```
+
+The scripts check pypdf when they start and stop if it is older: 4.0 and 4.1 can
+produce a Note of Issue with no answers on it.
+
 ## What it produces
 
 Thirteen files, numbered in filing order:
@@ -118,6 +129,10 @@ to complete by hand if they choose.
    Other keys: `notify`, `entry`, `aff_judgment`, `aff_mail`, `aff_personal`.
    `--forms all` does the entire packet. Deliver forms as separate PDFs -
    clerks usually want them filed individually.
+
+   The filler prints a `WARNING` with the form, page and field for every answer
+   it could not place or would have had to guess. Pass each one on to the user;
+   don't pick for them.
 
 5. **Verify visually. Always.** Render each filled page and look at it:
    ```python
