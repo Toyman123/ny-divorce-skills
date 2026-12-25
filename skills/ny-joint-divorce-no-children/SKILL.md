@@ -14,6 +14,17 @@ of the marriage. If there are, stop and say so - that case needs the separate
 "With Children" packet (JD-3 Joint Affirmation and JD-4 Findings/Judgment), which
 this skill does not cover.
 
+## Requirements
+
+Python 3 with `pypdf` 4.2 or newer and `reportlab` 4 or newer:
+
+```bash
+python -m pip install --upgrade "pypdf>=4.2" "reportlab>=4"
+```
+
+The scripts check pypdf when they start and stop if it is older: 4.0 and 4.1 can
+produce a Note of Issue with no answers on it.
+
 ## What it produces
 
 Eleven files, numbered in filing order:
@@ -48,6 +59,9 @@ repeat it every turn.
 JD-6 (¶4), and the DOH-2168 (boxes 1C, 6C) all ask for them. Leave every SSN field
 blank and tell the user to write them in by hand. If the user pastes an SSN, don't
 put it in the case file or the PDF.
+
+**DOH-2168 race boxes (15/19) are never filled.** Leave them for the parties to
+complete by hand if they choose.
 
 **Never fill signature lines.** JD-5 pages 8 and 9, JD-6 last page, DOH-2168 box 26
 signature. The *printed* preparer name on DOH-2168 box 26 is fine; the signature
@@ -86,6 +100,9 @@ are yours to pick; legal content is not.
    `--forms` defaults to the five core filing forms: **jd2, jd5, jd6, noi, doh**.
    Other keys: `rji`, `notify`, `entry`, `aff_judgment`, `aff_mail`,
    `aff_personal`. `--forms all` does the entire packet.
+
+   The script prints a `WARNING` with the form, page and field for every answer it
+   could not place or would have had to guess. Pass each one on; don't pick for them.
 
    Each form comes out as its own PDF. Deliver them separately unless the user asks
    for a combined file - clerks usually want them filed individually.

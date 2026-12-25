@@ -1,4 +1,5 @@
 """Hand-worked CSSA cases. Run: python -m pytest tests/"""
+import datetime as dt
 import os
 import sys
 
@@ -6,7 +7,7 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'skills',
                                 'ny-joint-divorce-with-children', 'scripts'))
-from cssa import compute  # noqa: E402
+from cssa import compute, stale_figures  # noqa: E402
 
 
 def case(s1, s2, kids=1, custodial='spouse2', **cs):
@@ -74,3 +75,15 @@ def test_rows_g_and_h_are_derived():
     r = compute(case((80000, 4960, 1160), (40000,)))
     assert r['income_rows']['spouse1']['G'] == 6120
     assert r['income_rows']['spouse1']['H'] == 73880
+
+
+def test_figures_expire_by_filing_date_or_run_date():
+    assert stale_figures({}, dt.date(2027, 2, 28)) == []
+    assert len(stale_figures({}, dt.date(2027, 3, 1))) == 1
+    assert len(stale_figures({'as_of': '03/01/2028'}, dt.date(2026, 6, 1))) == 2
+    assert len(stale_figures({'as_of': '06/01/2026'}, dt.date(2027, 3, 1))) == 1
+    assert len(stale_figures({'date_summons_filed': '03/01/2027'}, dt.date(2026, 6, 1))) == 1
+    assert stale_figures({'as_of': '06/01/2026', 'date_summons_filed': '03/01/2027'}, dt.date(2026, 6, 1)) == []
+    for unread in ({'date_summons_filed': '03/01/27'}, {'as_of': 'pending'}):
+        note, = stale_figures(unread, dt.date(2026, 6, 1))
+        assert 'could not be read' in note and '06/01/2026' in note and '2027' not in note

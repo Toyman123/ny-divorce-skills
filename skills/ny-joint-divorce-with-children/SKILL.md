@@ -13,6 +13,17 @@ overlay, not an annotation, so it prints and flattens correctly for court filing
 marriage under 21. If there are none, stop - that case needs the "With No
 Children" packet (JD-5/JD-6), which is a separate skill.
 
+## Requirements
+
+Python 3 with `pypdf` 4.2 or newer and `reportlab` 4 or newer:
+
+```bash
+python -m pip install --upgrade "pypdf>=4.2" "reportlab>=4"
+```
+
+The scripts check pypdf when they start and stop if it is older: 4.0 and 4.1 can
+produce a Note of Issue with no answers on it.
+
 ## What it produces
 
 Thirteen files, numbered in filing order:
@@ -76,6 +87,17 @@ want a different amount, that is a *deviation* (`child_support.deviate` +
 reason), not an edit to the calculation. `--no-cssa` leaves all computed
 fields blank.
 
+**Pass on every `NOTE FOR ATTORNEY`.** The filler prints these after the list
+of files when a form's wording conflicts with the figures on it, a required
+reason is missing, or the 2026 figures have expired. Give each one to the user
+in full, with its form, page and dollar amounts, and say an attorney has to
+settle it before filing. Don't summarize them away, choose an answer, or change
+a figure to make the note go away. The "Income lines" note comes up on most cases
+with payroll taxes and is always last; keep it after the others. If a note says
+the figures are out of date, the constants to update are at the top of
+`scripts/cssa.py`. If the run ends with "THE ATTORNEY NOTICES ARE INCOMPLETE",
+tell the user so, and don't deliver the forms until the cause is fixed.
+
 **DOH-2168 race boxes (15/19) are never filled.** Leave them for the parties
 to complete by hand if they choose.
 
@@ -108,6 +130,10 @@ to complete by hand if they choose.
    `--forms all` does the entire packet. Deliver forms as separate PDFs -
    clerks usually want them filed individually.
 
+   The filler prints a `WARNING` with the form, page and field for every answer
+   it could not place or would have had to guess. Pass each one on to the user;
+   don't pick for them.
+
 5. **Verify visually. Always.** Render each filled page and look at it:
    ```python
    import pypdfium2 as pdfium
@@ -121,7 +147,8 @@ to complete by hand if they choose.
    (`.rotate(90, expand=True)` after rendering). Fix and re-render before
    delivering.
 
-6. **Report what's still blank.** End with an explicit list: SSNs, index
+6. **Report the notes and what's still blank.** Repeat every
+   `NOTE FOR ATTORNEY` and `NOTE` the filler printed. Then end with an explicit list: SSNs, index
    number if not yet assigned, dates the court supplies (Note of Issue clerk
    box, JD-4 courthouse/date/judge, DOH-2168 decree section 14A-14F, Notice
    of Entry stamped date), signatures and notarization, and anything the user
@@ -132,7 +159,10 @@ to complete by hand if they choose.
 - **The CSSA worksheet appears twice at different depths.** JD-3 p.10 carries
   the headline numbers; JD-4 ¶18 carries the full derivation (adjusted
   incomes, pro-rata shares, capped obligation, over-cap election). Both are
-  fed from the same `cssa.compute()` result so they cannot disagree.
+  fed from the same `cssa.compute()` result, but the lines can still conflict:
+  JD-4 p.7 calls the pre-adjustment pro rata share "the presumptive amount"
+  even when the low-income rules or over-cap income make the next line
+  different. The filler prints a `NOTE FOR ATTORNEY` when that happens.
 - **The JD-3 income table rows G and H are derived** (G = B+C+D+E+F,
   H = A−G). The filler computes them; never take them from the user, or the
   table can contradict the CSSA figures.

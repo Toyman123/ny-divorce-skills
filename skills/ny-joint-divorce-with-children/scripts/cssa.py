@@ -7,22 +7,30 @@ New York Child Support Standards Act (CSSA) calculator - DRL § 240(1-b).
 
 Importable: `from cssa import compute, worksheet`.
 
-Figures in effect March 1, 2026 through February 28, 2028 (the packet prints
-the $193,000 cap). NYS revises CAP every two years and the poverty guideline /
-self-support reserve every March 1. If the packet's printed cap differs from
-CAP, the forms win - update the constants.
+Figures in effect from March 1, 2026 (the packet prints the $193,000 cap). They
+run out on different dates: the poverty guideline and self-support reserve are
+revised every March 1, so replace POVERTY and SSR on March 1, 2027; the cap is
+revised every two years, so replace CAP on March 1, 2028. Past those dates
+stale_figures() returns a warning, which this script and the form filler print.
+If the packet's printed cap differs from CAP, the forms win - update the
+constants and the *_UNTIL dates together.
 
 The result is an ESTIMATE for the user to confirm, never a substitute for the
 court's calculation. It does not do maintenance guideline math; maintenance
 comes from the case file as an agreed amount.
 """
 import argparse
+import datetime as dt
 import json
 import sys
+
+import casefile
 
 CAP = 193_000                 # combined parental income cap (eff. 3/1/26)
 POVERTY = 15_960              # HHS poverty guideline, 1-person household (2026)
 SSR = 21_546                  # self-support reserve = 135% of POVERTY (eff. 3/1/26)
+SSR_UNTIL = dt.date(2027, 3, 1)    # POVERTY and SSR are out of date from this day
+CAP_UNTIL = dt.date(2028, 3, 1)    # CAP is out of date from this day
 PCT = {1: 0.17, 2: 0.25, 3: 0.29, 4: 0.31}
 PCT_5_PLUS = 0.35
 PER_YEAR = {'week': 52, 'two_weeks': 26, 'month': 12}
@@ -130,6 +138,31 @@ def compute(case):
     }
 
 
+def stale_figures(case, today=None):
+    """Warnings for figures that have expired by today or by the filing date.
+
+    The filing date is as_of, or date_summons_filed when as_of is missing.
+    """
+    on = today or dt.date.today()
+    filed, out = case.get('as_of') or case.get('date_summons_filed'), []
+    if filed:
+        try:
+            on = max(on, dt.datetime.strptime(str(filed).strip(), '%m/%d/%Y').date())
+        except ValueError:      # do not guess, e.g. the century in 03/01/27
+            out.append(f'The filing date in the case file, "{filed}", could not be read as MM/DD/YYYY. The check for '
+                       f"out-of-date child support figures used {on:%m/%d/%Y}, today's date, instead.")
+    if on >= SSR_UNTIL:
+        out.append(f'The poverty level (${POVERTY:,}) and self-support reserve (${SSR:,}) used here are the 2026 '
+                   f'figures. New York revises them every March 1, and this case is dated or being run on '
+                   f'{on:%m/%d/%Y}. Check the current Child Support Standards Chart (LDSS 4515), and have whoever '
+                   'maintains this tool update it before relying on the child support figures.')
+    if on >= CAP_UNTIL:
+        out.append(f'The ${CAP:,} combined income cap used here was due for revision on {CAP_UNTIL:%m/%d/%Y}, and this '
+                   f'case is dated or being run on {on:%m/%d/%Y}. Check for a newer court packet, and have whoever maintains '
+                   'this tool update it before relying on the child support figures.')
+    return out
+
+
 def money(v):
     return f'{v:,.2f}'
 
@@ -177,8 +210,11 @@ def main():
     ap.add_argument('--case', required=True)
     ap.add_argument('--json', action='store_true')
     a = ap.parse_args()
-    r = compute(json.load(open(a.case)))
+    case = casefile.load_case(a.case)
+    r = compute(case)
     print(json.dumps(r, indent=2) if a.json else worksheet(r))
+    for w in stale_figures(case):
+        print('\nNOTE FOR ATTORNEY: ' + w, file=sys.stderr if a.json else sys.stdout)
 
 
 if __name__ == '__main__':

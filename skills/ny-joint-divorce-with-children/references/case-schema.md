@@ -32,7 +32,7 @@ Dates are `MM/DD/YYYY` unless noted.
 | `settlement_agreement` | `null` or `{day: "1st", month_year: "April 2026"}` (JD-4 para 12B). |
 | `property_allocation` | UCS-111 N: `{plaintiff_pct, defendant_pct}` or `{}`. |
 | `serves_judgment` | Who serves the judgment with notice of entry. |
-| `note_of_issue_filed_by` | `plaintiff`, `plaintiff_attorney`, `defendant`. |
+| `note_of_issue_filed_by` | `plaintiff`, `plaintiff_attorney`, `defendant`, `defendant_attorney`. |
 | `issue_joined` | `waiver` (normal) or `default`. |
 | `decree_granted_to`, `legal_grounds`, `preparer_name` | DOH-2168 / RJI. |
 | `ancillary_relief` | JD-2 boxes: `none, maintenance_waived, property_waived, property, maintenance, retirement, child_support, custody, visitation, fees, former_name, order_of_protection, marital_home, court_orders, other`. |
@@ -99,7 +99,7 @@ moved between their incomes before the CSSA calculation.
 | `over_cap` | Combined income over $193,000: `apply` or `not_apply` the percentage to the excess. |
 | `deviate` | `false`, or `true` with `agreed_amount` (per payment), `deviation_reason`, `court_deviation_reason`. |
 | `income_deduction` | `issue`, `alternative`, `good_cause` (+ `good_cause_reason`). |
-| `child_care` | `{spouse1: {pct, amount, frequency}, spouse2: {...}}` (omit a spouse who pays none). |
+| `child_care` | `{spouse1: {pct, amount, frequency}, spouse2: {...}}` (omit a spouse who pays none). Percentages here and below can be `57` or `57%`. |
 | `education` | `{spouse1: [{for, amount, pct}], spouse2: [...]}`, up to 3 each. |
 | `health` | `{covered_by: state/spouse1/spouse2, premium, premium_frequency, spouse1_pct, spouse2_pct, unreimbursed: {spouse1_pct, spouse2_pct}, qmcso}` |
 
